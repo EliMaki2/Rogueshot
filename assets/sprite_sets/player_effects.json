@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "name": "player_effects",
+  "sprites": [
+    {
+      "name": "player",
+      "size": [32, 32],
+      "hitboxes": [[0, 0, 32, 32]],
+      "costumes": [
+        {"name": "default", "shapes": [
+          {"type": "polygon", "points": [[30, 16], [5, 3], [9, 16], [5, 29]], "color": [100, 210, 255], "width": 0},
+          {"type": "polygon", "points": [[30, 16], [5, 3], [9, 16], [5, 29]], "color": [220, 245, 255], "width": 2}
+        ]}
+      ]
+    },
+    {
+      "name": "exp_orb",
+      "size": [16, 16],
+      "hitboxes": [],
+      "costumes": [
+        {"name": "default", "shapes": [
+          {"type": "circle", "points": [[8, 8], [14, 8]], "color": [80, 255, 120], "width": 0},
+          {"type": "circle", "points": [[6, 6], [8, 6]], "color": [210, 255, 220], "width": 0}
+        ]}
+      ]
+    },
+    {
+      "name": "ability_dash", "size": [32, 32], "hitboxes": [],
+      "costumes": [{"name": "default", "shapes": [
+        {"type": "line", "points": [[2, 11], [14, 11]], "color": [150, 225, 255], "width": 2},
+        {"type": "line", "points": [[2, 21], [14, 21]], "color": [150, 225, 255], "width": 2},
+        {"type": "polygon", "points": [[8, 6], [30, 16], [8, 26], [13, 16]], "color": [75, 190, 255], "width": 0}
+      ]}]
+    },
+    {
+      "name": "ability_nova", "size": [32, 32], "hitboxes": [],
+      "costumes": [{"name": "default", "shapes": [
+        {"type": "polygon", "points": [[16, 1], [19, 10], [27, 5], [22, 13], [31, 16], [22, 19], [27, 27], [19, 22], [16, 31], [13, 22], [5, 27], [10, 19], [1, 16], [10, 13], [5, 5], [13, 10]], "color": [255, 155, 50], "width": 0},
+        {"type": "circle", "points": [[16, 16], [21, 16]], "color": [255, 235, 135], "width": 0}
+      ]}]
+    },
+    {
+      "name": "ability_magnet", "size": [32, 32], "hitboxes": [],
+      "costumes": [{"name": "default", "shapes": [
+        {"type": "line", "points": [[7, 7], [7, 19]], "color": [235, 80, 90], "width": 6},
+        {"type": "line", "points": [[25, 7], [25, 19]], "color": [100, 160, 255], "width": 6},
+        {"type": "line", "points": [[7, 19], [11, 25]], "color": [235, 80, 90], "width": 6},
+        {"type": "line", "points": [[11, 25], [21, 25]], "color": [180, 110, 180], "width": 6},
+        {"type": "line", "points": [[21, 25], [25, 19]], "color": [100, 160, 255], "width": 6},
+        {"type": "line", "points": [[4, 7], [10, 7]], "color": [235, 240, 245], "width": 3},
+        {"type": "line", "points": [[22, 7], [28, 7]], "color": [235, 240, 245], "width": 3}
+      ]}]
+    },
+    {
+      "name": "ability_shield", "size": [32, 32], "hitboxes": [],
+      "costumes": [{"name": "default", "shapes": [
+        {"type": "polygon", "points": [[16, 2], [28, 6], [27, 19], [23, 25], [16, 30], [9, 25], [5, 19], [4, 6]], "color": [75, 155, 255], "width": 0},
+        {"type": "polygon", "points": [[16, 2], [28, 6], [27, 19], [23, 25], [16, 30], [9, 25], [5, 19], [4, 6]], "color": [205, 235, 255], "width": 2}
+      ]}]
+    },
+    {
+      "name": "ability_mend", "size": [32, 32], "hitboxes": [],
+      "costumes": [{"name": "default", "shapes": [
+        {"type": "circle", "points": [[16, 16], [30, 16]], "color": [45, 155, 95], "width": 0},
+        {"type": "rect", "points": [[13, 6], [19, 26]], "color": [220, 255, 230], "width": 0},
+        {"type": "rect", "points": [[6, 13], [26, 19]], "color": [220, 255, 230], "width": 0}
+      ]}]
+    }
+  ]
+}

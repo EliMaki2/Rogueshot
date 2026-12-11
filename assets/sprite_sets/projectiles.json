@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "name": "projectiles",
+  "sprites": [
+    {"name": "weapon_projectile_0", "size": [10, 10], "hitboxes": [], "costumes": [
+      {"name": "default", "shapes": [{"type": "circle", "points": [[5, 5], [9, 5]], "color": [255, 230, 120], "width": 0}]}
+    ]},
+    {"name": "weapon_projectile_1", "size": [10, 10], "hitboxes": [], "costumes": [
+      {"name": "default", "shapes": [{"type": "circle", "points": [[5, 5], [8, 5]], "color": [255, 170, 90], "width": 0}]}
+    ]},
+    {"name": "weapon_projectile_2", "size": [12, 12], "hitboxes": [], "costumes": [
+      {"name": "default", "shapes": [{"type": "circle", "points": [[6, 6], [11, 6]], "color": [255, 100, 60], "width": 0}]}
+    ]},
+    {"name": "weapon_projectile_3", "size": [10, 10], "hitboxes": [], "costumes": [
+      {"name": "default", "shapes": [{"type": "polygon", "points": [[9, 5], [2, 1], [2, 9]], "color": [140, 230, 255], "width": 0}]}
+    ]},
+    {"name": "weapon_projectile_4", "size": [12, 12], "hitboxes": [], "costumes": [
+      {"name": "default", "shapes": [{"type": "circle", "points": [[6, 6], [11, 6]], "color": [200, 120, 255], "width": 2}]}
+    ]},
+    {"name": "weapon_projectile_5", "size": [12, 12], "hitboxes": [], "costumes": [
+      {"name": "default", "shapes": [{"type": "polygon", "points": [[11, 6], [4, 1], [1, 6], [4, 11]], "color": [255, 245, 170], "width": 0}]}
+    ]}
+  ]
+}

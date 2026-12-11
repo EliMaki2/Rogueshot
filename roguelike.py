@@ -1,0 +1,1883 @@
+import math
+import random
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import pygame
+
+import Pyscreen
+from Pyscreen import Sprite, Window, Vector, windows, create_sprite
+
+FPS = 60
+TOP_INSET = 34  # keeps the HUD clear of the window's top bar
+MAX_ENEMIES = 220
+SPAWN_MARGIN = 40
+ORB_MERGE_DISTANCE = 48
+ORB_LIFETIME = 60 * FPS
+ENEMY_REPEL = 0.08  # velocity pushed apart per pixel of overlap
+BURST_BOOST = 1.5  # extra acceleration multiplier when starting to move
+BURST_FRAMES = 12  # how quickly the burst fades while moving
+MAX_WEAPONS = 6
+MAX_ABILITIES = 3
+DEFAULT_BINDINGS = (
+    ("move_up", "Move up", pygame.K_w),
+    ("move_down", "Move down", pygame.K_s),
+    ("move_left", "Move left", pygame.K_a),
+    ("move_right", "Move right", pygame.K_d),
+    ("aim_up", "Fire up", pygame.K_UP),
+    ("aim_down", "Fire down", pygame.K_DOWN),
+    ("aim_left", "Fire left", pygame.K_LEFT),
+    ("aim_right", "Fire right", pygame.K_RIGHT),
+    ("ability_1", "Ability slot 1", pygame.K_SPACE),
+    ("ability_2", "Ability slot 2", pygame.K_LSHIFT),
+    ("ability_3", "Ability slot 3", pygame.K_RSHIFT),
+    ("choice_1", "Choose option 1", pygame.K_1),
+    ("choice_2", "Choose option 2", pygame.K_2),
+    ("choice_3", "Choose option 3", pygame.K_3),
+    ("select", "Menu select", pygame.K_RETURN),
+    ("pause", "Pause / resume", pygame.K_ESCAPE),
+    ("restart", "Restart after death", pygame.K_r),
+    ("fps", "Toggle FPS display", pygame.K_TAB),
+)
+DATA_DIR = Path(__file__).resolve().parent
+
+
+def clone_sprite(template, costume=0):
+    return Sprite(template.costumes[costume], 0, 0, hitboxes=template._original_hitboxes, cache_scaled=True)
+
+
+@lru_cache(maxsize=256)
+def tinted_enemy_image(image, color):
+    tinted = image.copy()
+    tinted.fill((*color, 255), special_flags=pygame.BLEND_RGBA_MULT)
+    return tinted
+
+
+@lru_cache(maxsize=256)
+def transformed_static_image(image, size, rotation):
+    scaled = pygame.transform.smoothscale(image, size)
+    return pygame.transform.rotozoom(scaled, rotation, 1)
+
+
+def draw_static_sprite(sprite, surface):
+    image = transformed_static_image(sprite.image, sprite._scaled_size(), sprite.rotation)
+    surface.blit(image, image.get_rect(center=sprite._image_center()))
+
+
+def segment_rect_hit(start, delta, left, top, right, bottom):
+    entry, exit = 0.0, 1.0
+    for origin, velocity, low, high in ((start.x, delta.x, left, right),
+                                        (start.y, delta.y, top, bottom)):
+        if velocity == 0:
+            if origin < low or origin > high:
+                return None
+        else:
+            a, b = (low - origin) / velocity, (high - origin) / velocity
+            entry, exit = max(entry, min(a, b)), min(exit, max(a, b))
+            if entry > exit:
+                return None
+    return entry
+
+
+def sprite_hit_time(sprite, center, start, end, radius):
+    """Earliest swept circle hit against the sprite's rotated rectangular hitboxes."""
+    origin = pygame.Vector2(start.x - center.x, start.y - center.y).rotate(sprite.rotation)
+    delta = pygame.Vector2(end.x - start.x, end.y - start.y).rotate(sprite.rotation)
+    width, height = sprite._scaled_size()
+    image_width, image_height = sprite.image.get_size()
+    hits = []
+    for box in sprite._original_hitboxes:
+        left = box.left * width / image_width - width / 2
+        right = box.right * width / image_width - width / 2
+        top = box.top * height / image_height - height / 2
+        bottom = box.bottom * height / image_height - height / 2
+        for bounds in ((left - radius, top, right + radius, bottom),
+                       (left, top - radius, right, bottom + radius)):
+            hit = segment_rect_hit(origin, delta, *bounds)
+            if hit is not None:
+                hits.append(hit)
+        speed_squared = delta.length_squared()
+        for x, y in ((left, top), (right, top), (left, bottom), (right, bottom)):
+            relative = origin - pygame.Vector2(x, y)
+            c = relative.length_squared() - radius * radius
+            if c <= 0:
+                hits.append(0.0)
+            elif speed_squared:
+                b = relative.dot(delta)
+                discriminant = b * b - speed_squared * c
+                if discriminant >= 0:
+                    hit = (-b - math.sqrt(discriminant)) / speed_squared
+                    if 0 <= hit <= 1:
+                        hits.append(hit)
+    return min(hits) if hits else None
+
+
+class Player:
+    def __init__(self):
+        self.pos = Vector(0, 0)
+        self.radius = 16
+        self.max_hp = 100
+        self.hp = 100
+        self.speed = 4.0
+        self.damage = 10
+        self.fire_delay = 24  # frames between shots
+        self.projectile_speed = 10
+        self.projectile_life = 60
+        self.pierce = 0
+        self.shots = 1
+        self.pickup_range = 70
+        self.regen = 0.0  # hp per second
+        self.invuln = 0
+        self.vel = Vector(0, 0)
+        self.friction = 0.85
+        self.angle = 0.0
+        self.move_frames = 0
+        self.luck = 0.0
+        self.weapons = []
+        self.abilities = []
+        self.level = 1
+        self.xp = 0
+        self.sprite = create_sprite("player_effects", "player", 0, 0)
+
+    def xp_needed(self):
+        return 5 + self.level * 3
+
+
+class Enemy:
+    def __init__(self, pos, hp, speed, damage, sprites, definition=None, radius=14):
+        self.pos = pos
+        self.hp = hp
+        self.max_hp = hp
+        self.speed = speed  # top speed
+        self.vel = Vector(0, 0)
+        self.friction = 0.9
+        self.damage = damage
+        self.radius = radius
+        self.sprites = sprites
+        self.rotation = 0.0
+        self.definition = definition
+        self.tier = 0
+        self.age = 0
+        self.xp_mult = 1.0
+        self.projectile_hit_radius = 0
+        for part in ("head", "body"):
+            sprite = self.sprites[part]
+            width, height = sprite._scaled_size()
+            image_width, image_height = sprite.image.get_size()
+            offset = self.sprites["body"]._scaled_size()[0] / 2 if part == "head" else 0
+            for box in sprite._original_hitboxes:
+                for x, y in (box.topleft, box.topright, box.bottomleft, box.bottomright):
+                    distance = offset + math.hypot(x * width / image_width - width / 2,
+                                                   y * height / image_height - height / 2)
+                    self.projectile_hit_radius = max(self.projectile_hit_radius, distance)
+
+    def part_center(self, part):
+        distance = self.sprites["body"]._scaled_size()[0] / 2
+        if part == "body":
+            return self.pos
+        if part == "tail":
+            distance = -distance
+        angle = math.radians(self.rotation)
+        return self.pos.add(Vector(distance * math.cos(angle), -distance * math.sin(angle)))
+
+    def projectile_hit(self, start, end, radius):
+        reach = self.projectile_hit_radius + radius
+        if (self.pos.x < min(start.x, end.x) - reach
+                or self.pos.x > max(start.x, end.x) + reach
+                or self.pos.y < min(start.y, end.y) - reach
+                or self.pos.y > max(start.y, end.y) + reach):
+            return None
+        hits = []
+        for part in ("head", "body"):
+            sprite = self.sprites[part]
+            sprite.rotation = self.rotation
+            time = sprite_hit_time(sprite, self.part_center(part), start, end, radius)
+            if time is not None:
+                hits.append((time, 0 if part == "head" else 1, part))
+        return min(hits) if hits else None
+
+
+class Projectile:
+    def __init__(self, pos, direction, speed, damage, life, pierce, definition, movement):
+        self.pos = pos
+        self.vel = direction.multiply(speed)
+        self.damage = damage
+        self.life = life
+        self.pierce = pierce + definition["pierce"]
+        self.definition = definition
+        self.movement = movement
+        self.hit = set()
+        self.explode_frame = None  # frames since exploding; None while flying
+
+
+EXPLOSION_FRAMES = FPS // 2
+
+
+class Orb:
+    def __init__(self, pos, value):
+        self.pos = pos
+        self.value = value
+        self.lifetime = ORB_LIFETIME
+
+
+class EnemyBuffs:
+    def __init__(self):
+        self.hp = 1.0
+        self.speed = 1.0
+        self.damage = 1.0
+        self.spawn = 1.0
+        self.xp_drop = 1.0
+
+
+RARITIES = [
+    # name, color, roll weight
+    ("Common", (205, 127, 50), 80),
+    ("Uncommon", (80, 200, 80), 25),
+    ("Rare", (70, 130, 255), 4),
+    ("Epic", (220, 60, 60), .7),
+    ("Legendary", (255, 215, 0), .3),
+]
+
+RARITY_INDEX = {rarity[0]: index for index, rarity in enumerate(RARITIES)}
+
+
+def load_weapon_data():
+    with (DATA_DIR / "weapons.json").open(encoding="utf-8") as file:
+        weapons = json.load(file)
+    if not isinstance(weapons, list) or len(weapons) < 3:
+        raise ValueError("weapons.json must contain at least three weapons")
+    with (DATA_DIR / "projectiles.json").open(encoding="utf-8") as file:
+        projectile_data = json.load(file)
+    if not isinstance(projectile_data, list):
+        raise ValueError("projectiles.json must contain a list of projectiles")
+    projectile_catalog = {}
+    for definition in projectile_data:
+        projectile_id = definition["id"]
+        if not isinstance(projectile_id, str) or not projectile_id.isidentifier() or projectile_id in projectile_catalog:
+            raise ValueError(f"Invalid or duplicate projectile ID: {projectile_id!r}")
+        if definition["radius"] <= 0 or any(definition[key] < 0 for key in ("pierce", "knockback", "splash_radius")):
+            raise ValueError(f"Invalid projectile definition: {projectile_id}")
+        projectile_catalog[projectile_id] = definition
+    ids = set()
+    projectiles = {}
+    for weapon in weapons:
+        weapon_id = weapon["id"]
+        if weapon_id in ids or weapon["rarity"] not in RARITY_INDEX:
+            raise ValueError(f"Invalid ID or rarity for weapon {weapon_id!r}")
+        ids.add(weapon_id)
+        if not weapon["projectiles"]:
+            raise ValueError(f"Invalid projectiles for weapon {weapon_id!r}")
+        for stat in ("damage", "cooldown", "projectile_speed", "projectile_life"):
+            if weapon["stats"][stat] <= 0:
+                raise ValueError(f"{weapon_id}: {stat} must be positive")
+        for shot in weapon["projectiles"]:
+            if shot["movement"] not in ("straight", "homing") or shot["count"] < 1:
+                raise ValueError(f"{weapon_id}: invalid projectile movement or count")
+            delay = shot.get("delay_frames", 0)
+            if type(delay) is not int or delay < 0:
+                raise ValueError(f"{weapon_id}: delay_frames must be a non-negative integer")
+            if shot["movement"] == "homing" and (shot["turn_rate_degrees"] <= 0 or shot["seek_range"] <= 0):
+                raise ValueError(f"{weapon_id}: homing settings must be positive")
+            projectile_id = shot["type"]
+            if projectile_id not in projectile_catalog:
+                raise ValueError(f"{weapon_id}: unknown projectile type {projectile_id!r}")
+            projectiles[projectile_id] = projectile_catalog[projectile_id]
+    return weapons, projectiles
+
+
+MOVEMENT_TYPES = ("chase", "zigzag")
+ABILITY_TYPES = ("dash", "regenerate", "explode_on_death")
+
+
+def load_enemy_data():
+    with (DATA_DIR / "enemies.json").open(encoding="utf-8") as file:
+        enemies = json.load(file)
+    if not isinstance(enemies, list) or not enemies:
+        raise ValueError("enemies.json must contain at least one enemy")
+    ids = set()
+    for enemy in enemies:
+        enemy_id = enemy["id"]
+        if enemy_id in ids or enemy["rarity"] not in RARITY_INDEX:
+            raise ValueError(f"Invalid ID or rarity for enemy {enemy_id!r}")
+        ids.add(enemy_id)
+        look = enemy["look"]
+        color = look.get("color")
+        if (not isinstance(color, list) or len(color) != 3
+                or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color)):
+            raise ValueError(f"{enemy_id}: color must contain three RGB integers from 0 to 255")
+        for part in ("head", "body", "tail"):
+            sprite = look["sprites"][part]
+            if (not sprite["costumes"] or sprite["scale"] <= 0
+                    or any(not isinstance(index, int) or index < 0 for index in sprite["costumes"])):
+                raise ValueError(f"{enemy_id}: invalid {part} sprite")
+        if any(enemy["stats"][stat] <= 0 for stat in ("hp", "speed", "damage", "xp_drop")):
+            raise ValueError(f"{enemy_id}: stats must be positive")
+        movement = enemy["movement"]
+        if movement["type"] not in MOVEMENT_TYPES:
+            raise ValueError(f"{enemy_id}: unknown movement {movement['type']!r}")
+        if movement["type"] == "zigzag" and (movement["amplitude_degrees"] <= 0 or movement["period_frames"] <= 0):
+            raise ValueError(f"{enemy_id}: zigzag settings must be positive")
+        for ability in enemy["abilities"]:
+            if ability["type"] not in ABILITY_TYPES:
+                raise ValueError(f"{enemy_id}: unknown ability {ability['type']!r}")
+    return enemies
+
+
+class EnemyChoice:
+    """Level-up card that adds an enemy type to the spawn pool."""
+
+    def __init__(self, definition):
+        self.definition = definition
+        self.name = definition["name"]
+        self.desc = "Adds to spawns: " + definition["description"]
+        self.rarity = definition["rarity"]
+        self.color = RARITIES[RARITY_INDEX[self.rarity]][1]
+
+    def apply(self, game):
+        game.add_enemy_type(self.definition)
+
+
+class Weapon:
+    def __init__(self, definition):
+        # own copy of the stats so weapon upgrades never touch the shared data
+        self.definition = {**definition, "stats": dict(definition["stats"])}
+        self.cooldown = 0.0
+        self.cooldown_total = 1.0
+        self.pending_shots = []
+
+
+class WeaponChoice:
+    def __init__(self, definition, icons):
+        self.definition = definition
+        self.name = definition["name"]
+        self.desc = definition["description"]
+        self.rarity = definition["rarity"]
+        self.color = RARITIES[RARITY_INDEX[self.rarity]][1]
+        self.icon = icons[definition["icon"]]
+        self.enemy = None  # enemy type granted when picked as the starting weapon
+    def apply(self, game):
+        if len(game.player.weapons) >= MAX_WEAPONS:
+            raise ValueError("Cannot equip more than six weapons")
+        if any(w.definition["id"] == self.definition["id"] for w in game.player.weapons):
+            raise ValueError(f"Cannot equip another {self.name}")
+        game.player.weapons.append(Weapon(self.definition))
+        if game.state == "pick_weapon" and self.enemy:
+            game.add_enemy_type(self.enemy)
+
+
+def load_ability_data():
+    with (DATA_DIR / "abilities.json").open(encoding="utf-8") as file:
+        abilities = json.load(file)
+    required = {"dash": ("speed",), "nova": ("radius", "damage", "knockback"), "magnet": ("radius",),
+                "shield": ("duration_frames",), "heal": ("heal_percent",)}
+    ids = set()
+    for ability in abilities:
+        ability_id = ability["id"]
+        if ability_id in ids or ability["rarity"] not in RARITY_INDEX or ability["type"] not in required:
+            raise ValueError(f"Invalid ID, rarity or type for ability {ability_id!r}")
+        ids.add(ability_id)
+        for stat in ("cooldown_frames",) + required[ability["type"]]:
+            if ability.get(stat, 0) <= 0:
+                raise ValueError(f"{ability_id}: {stat} must be positive")
+    return abilities
+
+
+class Ability:
+    def __init__(self, definition):
+        self.definition = dict(definition)  # own copy so ability upgrades never touch the shared data
+        self.cooldown = 0.0
+        self.cooldown_total = float(definition["cooldown_frames"])
+
+
+class AbilityChoice:
+    def __init__(self, definition, icons):
+        self.definition = definition
+        self.name = definition["name"]
+        self.desc = definition["description"]
+        self.rarity = definition["rarity"]
+        self.color = RARITIES[RARITY_INDEX[self.rarity]][1]
+        self.icon = icons[definition["icon"]]
+
+    def apply(self, game):
+        player = game.player
+        if len(player.abilities) >= MAX_ABILITIES:
+            raise ValueError("Cannot equip more than three abilities")
+        if any(a.definition["id"] == self.definition["id"] for a in player.abilities):
+            raise ValueError(f"Cannot equip another {self.name}")
+        player.abilities.append(Ability(self.definition))
+
+
+MAGNITUDE_WORDS = [
+    # per rarity: (adverb, adjective)
+    ("slightly", "small"),
+    ("moderately", "moderate"),
+    ("considerably", "considerable"),
+    ("greatly", "large"),
+    ("massively", "massive"),
+]
+
+
+class Upgrade:
+    """values lists one amount per rarity, starting at min_tier; the upgrade cannot appear below it.
+
+    requires is an optional game -> bool check (e.g. the player owns a given weapon).
+    """
+
+    def __init__(self, name, desc, min_tier, values, apply, requires=None):
+        self.min_index = RARITY_INDEX[min_tier]
+        if len(values) != len(RARITIES) - self.min_index:
+            raise ValueError(f"{name}: needs one value for each rarity from {min_tier} up")
+        self.name = name
+        self.desc = desc
+        self.values = values
+        self.apply = apply
+        self.requires = requires
+
+    def available(self, game, rarity_index):
+        return rarity_index >= self.min_index and (self.requires is None or self.requires(game))
+
+    def at_rarity(self, rarity):
+        index = RARITY_INDEX[rarity]
+        if index < self.min_index:
+            raise ValueError(f"{self.name} cannot appear at {rarity}")
+        return Choice(self, rarity, RARITIES[index][1], self.values[index - self.min_index], MAGNITUDE_WORDS[index])
+
+
+def roll_rarity(luck=0.0):
+    # luck makes each higher rarity step more likely
+    weights = [r[2] * (1 + luck) ** i for i, r in enumerate(RARITIES)]
+    return random.choices(range(len(RARITIES)), weights=weights)[0]
+
+
+class Choice:
+    def __init__(self, upgrade, rarity, color, value, words):
+        adverb, adjective = words
+        self.name = upgrade.name
+        self.desc = upgrade.desc.format(adv=adverb, Adv=adverb.capitalize(), adj=adjective, value=value)
+        self.rarity = rarity
+        self.color = color
+        self.value = value
+        self.upgrade = upgrade
+
+    def apply(self, game):
+        self.upgrade.apply(game, self.value)
+
+
+class LevelUpChoice:
+    def __init__(self, player_choice, enemy_choice):
+        self.player_choice = player_choice
+        self.enemy_choice = enemy_choice
+        self.color = player_choice.color
+
+    def apply(self, game):
+        self.player_choice.apply(game)
+        self.enemy_choice.apply(game)
+
+
+def _mult(attr, direction=1):
+    def apply(game, pct):
+        setattr(game.player, attr, getattr(game.player, attr) * (1 + pct / 100) ** direction)
+    return apply
+
+
+def _add(attr):
+    def apply(game, amount):
+        setattr(game.player, attr, getattr(game.player, attr) + amount)
+    return apply
+
+
+def _max_hp(game, amount):
+    game.player.max_hp += amount
+    game.player.hp += amount
+
+
+def _heal(game, pct):
+    game.player.hp = min(game.player.max_hp, game.player.hp + game.player.max_hp * pct / 100)
+
+
+def _velocity(game, pct):
+    _mult("projectile_speed")(game, pct)
+    _mult("projectile_life")(game, pct / 2)
+
+
+def _buff(attr):
+    def apply(game, pct):
+        setattr(game.enemy_buffs, attr, getattr(game.enemy_buffs, attr) * (1 + pct / 100))
+    return apply
+
+
+def _rich_spoils(game, pct):
+    _buff("xp_drop")(game, pct * 2)
+    _buff("hp")(game, pct)
+
+
+PLAYER_UPGRADES = [
+    Upgrade("Sharpened Shots", "{Adv} increases damage", "Common", [18, 25, 35, 45, 50], _mult("damage")),
+    Upgrade("Rapid Fire", "{Adv} increases fire rate", "Common", [14, 20, 28, 36, 40], _mult("fire_delay", -1)),
+    Upgrade("Swift Boots", "{Adv} increases move speed", "Common", [7, 10, 14, 18, 20], _mult("speed")),
+    Upgrade("Vitality", "{Adv} increases max HP and heals some", "Common", [18, 25, 35, 45, 50], _max_hp),
+    Upgrade("Piercing Rounds", "Shots pierce {adv} more enemies", "Uncommon", [1, 1, 2, 2], _add("pierce")),
+    Upgrade("Multishot", "Fire {adv} more projectiles per shot", "Rare", [1, 1, 2], _add("shots")),
+    Upgrade("Velocity", "{Adv} increases projectile speed and range", "Common", [18, 25, 35, 45, 50], _velocity),
+    Upgrade("Magnet", "{Adv} increases pickup range", "Common", [28, 40, 56, 72, 80], _mult("pickup_range")),
+    Upgrade("Regeneration", "{Adv} increases HP regeneration", "Common", [0.7, 1.0, 1.4, 1.8, 2.0], _add("regen")),
+    Upgrade("Second Wind", "Restores a {adj} amount of HP", "Common", [35, 50, 70, 90, 100], _heal),
+    Upgrade("Fortune", "{Adv} increases luck for better upgrades", "Uncommon", [0.3, 0.4, 0.5, 0.6], _add("luck")),
+]
+
+ENEMY_BUFFS = [
+    Upgrade("Thick Hides", "Enemies become {adv} tougher", "Common", [17, 20, 27, 30, 38], _buff("hp")),
+    Upgrade("Frenzy", "Enemies move {adv} faster", "Common", [6, 7, 9, 10, 12], _buff("speed")),
+    Upgrade("Sharp Claws", "Enemies hit {adv} harder", "Common", [17, 20, 27, 30, 38], _buff("damage")),
+    Upgrade("Swarm", "Enemies spawn {adv} more often", "Common", [17, 20, 27, 30, 38], _buff("spawn")),
+    Upgrade("Rich Spoils", "Enemies drop {adv} more EXP but become {adv} tougher", "Common",
+            [11, 13, 18, 20, 25], _rich_spoils),
+]
+
+# (stat, label, direction, min tier, values) of the upgrades each weapon gets; values are percent changes
+WEAPON_UPGRADE_TEMPLATES = [
+    (("damage",), "damage", 1, "Common", [10, 15, 22, 30, 40]),
+    (("cooldown",), "fire rate", -1, "Uncommon", [10, 15, 22, 30]),
+    (("projectile_speed", "projectile_life"), "projectile speed and range", 1, "Common", [10, 15, 22, 30, 40]),
+]
+
+# percent changes per ability type; every ability can also have its recharge shortened
+ABILITY_UPGRADE_TEMPLATES = {
+    "dash": [(("speed",), "boost", 1, "Common", [10, 15, 22, 30, 40])],
+    "nova": [(("radius",), "radius", 1, "Common", [10, 15, 22, 30, 40]),
+             (("damage",), "damage", 1, "Uncommon", [15, 22, 32, 45]),
+             (("knockback",), "knockback", 1, "Common", [10, 15, 22, 30, 40])],
+    "magnet": [(("radius",), "range", 1, "Common", [15, 25, 35, 50, 70])],
+    "shield": [(("duration_frames",), "duration", 1, "Common", [8, 12, 18, 25, 35])],
+    "heal": [(("heal_percent",), "healing", 1, "Uncommon", [10, 15, 22, 30])],
+}
+ABILITY_COOLDOWN_TEMPLATE = (("cooldown_frames",), "recharge speed", -1, "Uncommon", [10, 15, 22, 30])
+
+
+def _scale_stats(target, stats, direction, pct):
+    for stat in stats:
+        target[stat] *= (1 + pct / 100) ** direction
+
+
+def weapon_upgrades(weapon_definitions):
+    """Upgrades that only improve one weapon and only appear while it is owned."""
+    upgrades = []
+    for weapon in weapon_definitions:
+        weapon_id = weapon["id"]
+
+        def owned(game, weapon_id=weapon_id):
+            return any(w.definition["id"] == weapon_id for w in game.player.weapons)
+
+        for stats, label, direction, min_tier, values in WEAPON_UPGRADE_TEMPLATES:
+            def apply(game, pct, weapon_id=weapon_id, stats=stats, direction=direction):
+                for owned_weapon in game.player.weapons:
+                    if owned_weapon.definition["id"] == weapon_id:
+                        _scale_stats(owned_weapon.definition["stats"], stats, direction, pct)
+
+            upgrades.append(Upgrade(f"{weapon['name']}: {label.capitalize()}",
+                                    f"{{Adv}} increases {weapon['name']} {label} (+{{value}}%)",
+                                    min_tier, values, apply, owned))
+    return upgrades
+
+
+def ability_upgrades(ability_definitions):
+    """Upgrades that only improve one ability and only appear while it is equipped."""
+    upgrades = []
+    for ability in ability_definitions:
+        ability_id = ability["id"]
+
+        def owned(game, ability_id=ability_id):
+            return any(a.definition["id"] == ability_id for a in game.player.abilities)
+
+        for stats, label, direction, min_tier, values in (
+                ABILITY_UPGRADE_TEMPLATES[ability["type"]] + [ABILITY_COOLDOWN_TEMPLATE]):
+            def apply(game, pct, ability_id=ability_id, stats=stats, direction=direction):
+                for equipped in game.player.abilities:
+                    if equipped.definition["id"] == ability_id:
+                        _scale_stats(equipped.definition, stats, direction, pct)
+                        equipped.cooldown_total = float(equipped.definition["cooldown_frames"])
+
+            upgrades.append(Upgrade(f"{ability['name']}: {label.capitalize()}",
+                                    f"{{Adv}} increases {ability['name']} {label} (+{{value}}%)",
+                                    min_tier, values, apply, owned))
+    return upgrades
+
+
+class GameWindow(Window):
+    def __init__(self, width=1000, height=700, x=100, y=100):
+        self.world = Sprite(pygame.Surface((width, height)), width / 2, height / 2)
+        super().__init__(width, height, x, y, resizable=False, closable=False, detailable=False,
+                         sprites={"world": [[self.world]]}, cache_ui=True)
+        self.detail_toggle = False
+        self.font = pygame.font.Font(None, 24)
+        self.big_font = pygame.font.Font(None, 56)
+        self.enemy_definitions = load_enemy_data()
+        self.enemy_catalog = {enemy["id"]: enemy for enemy in self.enemy_definitions}
+        self.enemy_templates = {}
+        for enemy in self.enemy_definitions:
+            look = enemy["look"]
+            for part in look["sprites"].values():
+                key = (look["set"], part["sprite"])
+                if key not in self.enemy_templates:
+                    self.enemy_templates[key] = create_sprite(*key, 0, 0)
+                if any(index >= len(self.enemy_templates[key].costumes) for index in part["costumes"]):
+                    raise ValueError(f"{enemy['id']}: invalid costume for {key}")
+        self.orb_sprite = create_sprite("player_effects", "exp_orb", 0, 0)
+        self.weapon_definitions, self.projectile_definitions = load_weapon_data()
+        self.weapon_icons = {weapon["icon"]: create_sprite("weapons", weapon["icon"], 0, 0)
+                             for weapon in self.weapon_definitions}
+        self.projectile_sprites = {key: create_sprite("projectiles", definition["sprite"], 0, 0)
+                                   for key, definition in self.projectile_definitions.items()}
+        self.cooldown_sprite = create_sprite("weapons", "weapon_cooldown", 0, 0)
+        self.ability_definitions = load_ability_data()
+        self.player_upgrades = (PLAYER_UPGRADES + weapon_upgrades(self.weapon_definitions)
+                                + ability_upgrades(self.ability_definitions))
+        self.ability_icons = {ability["icon"]: create_sprite("player_effects", ability["icon"], 0, 0)
+                              for ability in self.ability_definitions}
+        self.enemy_previews = {enemy["id"]: self.make_enemy_preview(enemy) for enemy in self.enemy_definitions}
+        self.show_fps = False
+        self.fps_shortcut_held = False
+        self.measured_fps = 0.0
+        self.bindings = {action: key for action, _, key in DEFAULT_BINDINGS}
+        self.legacy_fps_shortcut = True
+        self.target_fps = FPS
+        self.quit_requested = False
+        self.reset()
+
+    def reset(self):
+        self.player = Player()
+        self.enemies: list[Enemy] = []
+        self.projectiles: list[Projectile] = []
+        self.orbs: list[Orb] = []
+        self.enemy_buffs = EnemyBuffs()
+        self.active_enemies: list[dict] = []
+        self.frames = 0
+        self.spawn_timer = 0
+        self.kills = 0
+        self.state = "pick_weapon"
+        self.choices = [WeaponChoice(weapon, self.weapon_icons)
+                        for weapon in random.sample(self.weapon_definitions, 3)]
+        taken = set()
+        for choice in self.choices:
+            choice.enemy = self.pick_enemy(RARITY_INDEX[choice.rarity], taken)
+            if choice.enemy:
+                taken.add(choice.enemy["id"])
+        self.card_rects: list[pygame.Rect] = []
+        self.choice_selected = 0
+        self.pending_levels = 0
+        self.pause_previous_state = None
+        self.pause_tab = "Stats"
+        self.stats_tab = "Weapons"
+        self.pause_scroll = 0
+        self.pause_scroll_max = 0
+        self.pause_tab_rects = []
+        self.stats_tab_rects = []
+        self.pause_item_rects = []
+        self.pause_selected = None
+        self.pause_detail_rect = None
+        self.pause_detail_scroll = 0
+        self.pause_detail_scroll_max = 0
+        self.binding_rects = []
+        self.run_button_rects = []
+        self.fps_input_rect = None
+        self.rebinding_action = None
+        self.editing_fps = False
+        self.fps_input = ""
+        self.run_confirmation = None
+        self.pause_message = ""
+        self.pause_focus = ("tabs", 0)
+        self.pause_focus_reveal = False
+
+    # ---------- logic ----------
+    def update_loop(self):
+        super().update_loop()
+        if self.state == "play" and Pyscreen.selected_window is self:
+            self.tick()
+
+    def tick(self):
+        keys = pygame.key.get_pressed()
+        player = self.player
+        self.frames += 1
+
+        bindings = self.bindings
+        move = Vector(keys[bindings["move_right"]] - keys[bindings["move_left"]],
+                      keys[bindings["move_down"]] - keys[bindings["move_up"]]).normalise()
+        # acceleration chosen so the terminal velocity equals player.speed
+        accel = player.speed * (1 - player.friction) / player.friction
+        if move.x or move.y:
+            accel *= 1 + BURST_BOOST * math.exp(-player.move_frames / BURST_FRAMES)
+            player.move_frames += 1
+        else:
+            player.move_frames = 0
+        player.vel = player.vel.add(move.multiply(accel)).multiply(player.friction)
+        player.pos = player.pos.add(player.vel)
+        if player.vel.magnitude() > 0.5:
+            target = math.degrees(math.atan2(-player.vel.y, player.vel.x))
+            diff = (target - player.angle + 180) % 360 - 180
+            player.angle += diff * 0.25
+
+        aim = Vector(keys[bindings["aim_right"]] - keys[bindings["aim_left"]],
+                     keys[bindings["aim_down"]] - keys[bindings["aim_up"]])
+        self.update_weapons(aim)
+
+        for index, ability in enumerate(player.abilities):
+            key = bindings[f"ability_{index + 1}"]
+            ability.cooldown = max(0, ability.cooldown - 1)
+            if keys[key] and ability.cooldown <= 0:
+                self.use_ability(ability, move)
+                ability.cooldown = ability.cooldown_total
+
+        player.hp = min(player.max_hp, player.hp + player.regen / FPS)
+        player.invuln = max(0, player.invuln - 1)
+
+        self.spawn_enemies()
+        self.update_enemies()
+        self.update_projectiles()
+        self.update_orbs()
+
+        if player.hp <= 0:
+            self.state = "dead"
+
+    def update_weapons(self, aim):
+        player = self.player
+        for weapon in player.weapons:
+            pending = weapon.pending_shots
+            weapon.pending_shots = []
+            for frame, shot, direction in pending:
+                if frame <= self.frames:
+                    self.fire_projectile_group(weapon, shot, direction)
+                else:
+                    weapon.pending_shots.append((frame, shot, direction))
+            weapon.cooldown = max(0, weapon.cooldown - 1)
+            if (aim.x or aim.y) and weapon.cooldown <= 0:
+                self.fire(weapon, aim.normalise())
+                weapon.cooldown_total = max(1, player.fire_delay * weapon.definition["stats"]["cooldown"] / 100)
+                weapon.cooldown = weapon.cooldown_total
+
+    def use_ability(self, ability, move):
+        player = self.player
+        definition = ability.definition
+        kind = definition["type"]
+        if kind == "dash":
+            direction = move if (move.x or move.y) else Vector(math.cos(math.radians(player.angle)),
+                                                              -math.sin(math.radians(player.angle)))
+            player.vel = player.vel.add(direction.normalise().multiply(definition["speed"]))
+        elif kind == "nova":
+            for enemy in list(self.enemies):
+                offset = enemy.pos.subtract(player.pos)
+                if offset.magnitude() < definition["radius"] + enemy.radius:
+                    enemy.vel = enemy.vel.add(offset.normalise().multiply(definition["knockback"]))
+                    enemy.hp -= player.damage * definition["damage"] / 10
+                    if enemy.hp <= 0:
+                        self.kill(enemy)
+            self.enemies = [e for e in self.enemies if e.hp > 0]
+        elif kind == "magnet":
+            for orb in self.orbs:
+                if orb.pos.subtract(player.pos).magnitude() < definition["radius"]:
+                    orb.pos = Vector(player.pos.x, player.pos.y)
+        elif kind == "shield":
+            player.invuln = max(player.invuln, definition["duration_frames"])
+        elif kind == "heal":
+            player.hp = min(player.max_hp, player.hp + player.max_hp * definition["heal_percent"] / 100)
+
+    def fire(self, weapon, direction):
+        delay = 0
+        for shot in weapon.definition["projectiles"]:
+            delay += shot.get("delay_frames", 0)
+            if delay:
+                weapon.pending_shots.append((self.frames + delay, shot, direction))
+            else:
+                self.fire_projectile_group(weapon, shot, direction)
+
+    def fire_projectile_group(self, weapon, shot, direction):
+        player = self.player
+        base = math.atan2(direction.y, direction.x)
+        stats = weapon.definition["stats"]
+        count = shot["count"] + player.shots - 1
+        spread = math.radians(shot["spread_degrees"])
+        for i in range(count):
+            angle = base + (i - (count - 1) / 2) * spread
+            self.projectiles.append(Projectile(
+                Vector(player.pos.x, player.pos.y), Vector(math.cos(angle), math.sin(angle)),
+                player.projectile_speed * stats["projectile_speed"] / 100,
+                player.damage * stats["damage"] / 100,
+                player.projectile_life * stats["projectile_life"] / 100,
+                player.pierce, self.projectile_definitions[shot["type"]], shot))
+
+    def spawn_enemies(self):
+        self.spawn_timer -= 1
+        if self.spawn_timer > 0 or len(self.enemies) >= MAX_ENEMIES:
+            return
+        minutes = self.frames / FPS / 60
+        rate = self.enemy_buffs.spawn * (1 + minutes * 0.5)
+        self.spawn_timer = max(5, 50 / rate)
+
+        hw, hh = self.width / 2 + SPAWN_MARGIN, self.height / 2 + SPAWN_MARGIN
+        if random.random() < hw / (hw + hh):
+            offset = Vector(random.uniform(-hw, hw), random.choice((-hh, hh)))
+        else:
+            offset = Vector(random.choice((-hw, hw)), random.uniform(-hh, hh))
+        definition = random.choice(self.active_enemies or [self.enemy_definitions[0]])
+        look, stats = definition["look"], definition["stats"]
+        parts = look["sprites"]
+        tier = random.randint(0, min(max(len(part["costumes"]) for part in parts.values()) - 1,
+                                     int(minutes / 1.5)))
+        buffs = self.enemy_buffs
+        scale = 1 + minutes * 0.15
+        hp = (16 + tier * 12) * scale * buffs.hp * stats["hp"] / 100
+        speed = (1.6 + tier * 0.3) * buffs.speed * random.uniform(0.85, 1.15) * stats["speed"] / 100
+        damage = (8 + tier * 4) * buffs.damage * stats["damage"] / 100
+        sprites = {}
+        for name, part in parts.items():
+            costumes = part["costumes"]
+            sprite = clone_sprite(self.enemy_templates[(look["set"], part["sprite"])],
+                                  costumes[min(tier, len(costumes) - 1)])
+            sprite.image = tinted_enemy_image(sprite.image, tuple(look["color"]))
+            sprite.scale_x = sprite.scale_y = part["scale"]
+            sprites[name] = sprite
+        enemy = Enemy(self.player.pos.add(offset), hp, speed, damage, sprites, definition,
+                      radius=14 * parts["body"]["scale"])
+        enemy.tier = tier
+        enemy.xp_mult = stats["xp_drop"] / 100
+        self.enemies.append(enemy)
+
+    def add_enemy_type(self, definition):
+        if all(active["id"] != definition["id"] for active in self.active_enemies):
+            self.active_enemies.append(definition)
+
+    def separate_enemies(self):
+        # soft collision: overlapping enemies push each other's velocity apart
+        cell = 32
+        grid = {}
+        for i, enemy in enumerate(self.enemies):
+            grid.setdefault((int(enemy.pos.x // cell), int(enemy.pos.y // cell)), []).append(i)
+        for i, a in enumerate(self.enemies):
+            cx, cy = int(a.pos.x // cell), int(a.pos.y // cell)
+            for gx in (cx - 1, cx, cx + 1):
+                for gy in (cy - 1, cy, cy + 1):
+                    for j in grid.get((gx, gy), ()):
+                        if j <= i:
+                            continue
+                        b = self.enemies[j]
+                        delta = b.pos.subtract(a.pos)
+                        dist = delta.magnitude()
+                        overlap = a.radius + b.radius - dist
+                        if overlap <= 0:
+                            continue
+                        if dist == 0:
+                            angle = random.uniform(0, math.tau)
+                            delta = Vector(math.cos(angle), math.sin(angle))
+                        push = delta.normalise().multiply(overlap * ENEMY_REPEL)
+                        a.vel = a.vel.subtract(push)
+                        b.vel = b.vel.add(push)
+
+    def update_enemies(self):
+        player = self.player
+        self.separate_enemies()
+        for enemy in self.enemies:
+            to_player = player.pos.subtract(enemy.pos)
+            enemy.age += 1
+            direction = to_player.normalise()
+            definition = enemy.definition
+            if definition:
+                movement = definition["movement"]
+                if movement["type"] == "zigzag":
+                    swing = math.radians(movement["amplitude_degrees"]) * math.sin(
+                        enemy.age * 2 * math.pi / movement["period_frames"])
+                    cos, sin = math.cos(swing), math.sin(swing)
+                    direction = Vector(direction.x * cos - direction.y * sin, direction.x * sin + direction.y * cos)
+                for ability in definition["abilities"]:
+                    if ability["type"] == "regenerate":
+                        enemy.hp = min(enemy.max_hp, enemy.hp + enemy.max_hp * ability["percent_per_second"] / 100 / FPS)
+                    elif ability["type"] == "dash" and enemy.age % ability["interval_frames"] == 0:
+                        enemy.vel = enemy.vel.add(direction.multiply(enemy.speed * ability["boost"]))
+            accel = enemy.speed * (1 - enemy.friction) / enemy.friction
+            enemy.vel = enemy.vel.add(direction.multiply(accel)).multiply(enemy.friction)
+            enemy.pos = enemy.pos.add(enemy.vel)
+            enemy.rotation = math.degrees(math.atan2(-to_player.y, to_player.x))
+            if player.invuln == 0 and to_player.magnitude() < enemy.radius + player.radius:
+                player.hp -= enemy.damage
+                player.invuln = 30
+
+        # drop enemies that fell far behind the player
+        limit = max(self.width, self.height) * 1.5
+        self.enemies = [e for e in self.enemies if e.pos.subtract(player.pos).magnitude() < limit]
+
+    def update_projectiles(self):
+        alive = []
+        for proj in self.projectiles:
+            if proj.explode_frame is not None:
+                proj.explode_frame += 1
+                if proj.explode_frame < EXPLOSION_FRAMES:
+                    alive.append(proj)
+                continue
+            if proj.movement["movement"] == "homing":
+                target = None
+                nearest_distance = proj.movement["seek_range"] ** 2
+                for enemy in self.enemies:
+                    if enemy.hp <= 0:
+                        continue
+                    dx = enemy.pos.x - proj.pos.x
+                    dy = enemy.pos.y - proj.pos.y
+                    distance = dx * dx + dy * dy
+                    if distance <= nearest_distance and (target is None or distance < nearest_distance):
+                        target = enemy
+                        nearest_distance = distance
+                if target is not None:
+                    desired = target.pos.subtract(proj.pos)
+                    current_angle = math.atan2(proj.vel.y, proj.vel.x)
+                    target_angle = math.atan2(desired.y, desired.x)
+                    difference = (target_angle - current_angle + math.pi) % math.tau - math.pi
+                    turn = math.radians(proj.movement["turn_rate_degrees"])
+                    angle = current_angle + max(-turn, min(turn, difference))
+                    speed = proj.vel.magnitude()
+                    proj.vel = Vector(math.cos(angle) * speed, math.sin(angle) * speed)
+            previous_pos = proj.pos
+            proj.pos = proj.pos.add(proj.vel)
+            proj.life -= 1
+            collisions = []
+            for enemy in self.enemies:
+                if enemy.hp <= 0 or id(enemy) in proj.hit:
+                    continue
+                hit = enemy.projectile_hit(previous_pos, proj.pos, proj.definition["radius"])
+                if hit is not None:
+                    collisions.append((hit[0], hit[1], enemy, hit[2]))
+            for _, _, enemy, part in sorted(collisions, key=lambda collision: (collision[0], collision[1])):
+                if enemy.hp > 0:
+                    proj.hit.add(id(enemy))
+                    self.damage_enemy(enemy, proj, 1.5 if part == "head" else 1.0)
+                    splash_radius = proj.definition["splash_radius"]
+                    if splash_radius:
+                        for other in self.enemies:
+                            if other is not enemy and other.hp > 0:
+                                dx = other.pos.x - enemy.pos.x
+                                dy = other.pos.y - enemy.pos.y
+                                if dx * dx + dy * dy <= splash_radius * splash_radius:
+                                    self.damage_enemy(other, proj)
+                    if splash_radius:
+                        proj.explode_frame = 0
+                        proj.vel = Vector(0, 0)
+                        break
+                    proj.pierce -= 1
+                    if proj.pierce < 0:
+                        break
+            splash_radius = proj.definition["splash_radius"]
+            if proj.explode_frame is None and proj.life <= 0 and splash_radius:
+                for other in self.enemies:
+                    if other.hp > 0:
+                        dx = other.pos.x - proj.pos.x
+                        dy = other.pos.y - proj.pos.y
+                        if dx * dx + dy * dy <= splash_radius * splash_radius:
+                            self.damage_enemy(other, proj)
+                proj.explode_frame = 0
+                proj.vel = Vector(0, 0)
+            if proj.explode_frame is not None or (proj.life > 0 and proj.pierce >= 0):
+                alive.append(proj)
+        self.projectiles = alive
+        self.enemies = [e for e in self.enemies if e.hp > 0]
+
+    def damage_enemy(self, enemy, projectile, multiplier=1.0):
+        enemy.hp -= projectile.damage * multiplier
+        enemy.vel = enemy.vel.add(projectile.vel.normalise().multiply(projectile.definition["knockback"]))
+        if enemy.hp <= 0:
+            self.kill(enemy)
+
+    def kill(self, enemy):
+        self.kills += 1
+        value = max(1, round((1 + enemy.tier) * self.enemy_buffs.xp_drop * enemy.xp_mult))
+        self.orbs.append(Orb(Vector(enemy.pos.x, enemy.pos.y), value))
+        for ability in enemy.definition["abilities"] if enemy.definition else ():
+            if ability["type"] == "explode_on_death":
+                player = self.player
+                if player.invuln == 0 and enemy.pos.subtract(player.pos).magnitude() < ability["radius"] + player.radius:
+                    player.hp -= enemy.damage * ability["damage_percent"] / 100
+                    player.invuln = 30
+
+    def update_orbs(self):
+        player = self.player
+        remaining = []
+        orb_cells = {}
+        for orb in self.orbs:
+            orb.lifetime -= 1
+            if orb.lifetime <= 0:
+                continue
+            to_player = player.pos.subtract(orb.pos)
+            dist = to_player.magnitude()
+            if dist < player.pickup_range:
+                orb.pos = orb.pos.add(to_player.normalise().multiply(max(5, player.speed + 2)))
+            if dist < player.radius:
+                player.xp += orb.value
+            else:
+                cell_x = math.floor(orb.pos.x / ORB_MERGE_DISTANCE)
+                cell_y = math.floor(orb.pos.y / ORB_MERGE_DISTANCE)
+                nearby = (other
+                          for x in range(cell_x - 1, cell_x + 2)
+                          for y in range(cell_y - 1, cell_y + 2)
+                          for other in orb_cells.get((x, y), ()))
+                match = next((other for other in nearby
+                              if (orb.pos.x - other.pos.x) ** 2 + (orb.pos.y - other.pos.y) ** 2
+                              <= ORB_MERGE_DISTANCE ** 2), None)
+                if match is not None:
+                    match.value += orb.value
+                    match.lifetime = ORB_LIFETIME
+                else:
+                    remaining.append(orb)
+                    orb_cells.setdefault((cell_x, cell_y), []).append(orb)
+        self.orbs = remaining
+        if player.xp >= player.xp_needed():
+            player.xp -= player.xp_needed()
+            player.level += 1
+            self.start_level_up()
+
+    def pick_upgrades(self, pool, rarities):
+        """One distinct upgrade per rarity, each allowed at that rarity and by its requirements."""
+        picked = []
+        for rarity in rarities:
+            options = [u for u in pool if u.available(self, rarity)]
+            fresh = [u for u in options if u not in picked]
+            picked.append(random.choice(fresh or options))
+        return picked
+
+    def start_level_up(self):
+        self.state = "pick_player"
+        self.choice_selected = 0
+        rarities = [roll_rarity(self.player.luck) for _ in range(3)]
+        upgrades = self.pick_upgrades(self.player_upgrades, rarities)
+        self.choices = [u.at_rarity(RARITIES[r][0]) for u, r in zip(upgrades, rarities)]
+        if len(self.player.weapons) < MAX_WEAPONS and random.random() < 0.2:
+            index = random.randrange(3)
+            rarity = RARITY_INDEX[self.choices[index].rarity]
+            candidates = []
+            for definition in self.weapon_definitions:
+                owned = any(weapon.definition["id"] == definition["id"] for weapon in self.player.weapons)
+                if not owned and RARITY_INDEX[definition["rarity"]] <= rarity:
+                    candidates.append(definition)
+            if candidates:
+                highest = max(RARITY_INDEX[weapon["rarity"]] for weapon in candidates)
+                candidates = [weapon for weapon in candidates if RARITY_INDEX[weapon["rarity"]] == highest]
+                self.choices[index] = WeaponChoice(random.choice(candidates), self.weapon_icons)
+        if len(self.player.abilities) < MAX_ABILITIES and random.random() < 0.2:
+            slots = [i for i, c in enumerate(self.choices) if not isinstance(c, WeaponChoice)]
+            if slots:
+                index = random.choice(slots)
+                rarity = RARITY_INDEX[self.choices[index].rarity]
+                owned = {a.definition["id"] for a in self.player.abilities}
+                candidates = [d for d in self.ability_definitions
+                              if d["id"] not in owned and RARITY_INDEX[d["rarity"]] <= rarity]
+                if candidates:
+                    highest = max(RARITY_INDEX[d["rarity"]] for d in candidates)
+                    self.choices[index] = AbilityChoice(
+                        random.choice([d for d in candidates if RARITY_INDEX[d["rarity"]] == highest]),
+                        self.ability_icons)
+        enemy_upgrades = self.pick_upgrades(ENEMY_BUFFS, [RARITY_INDEX[c.rarity] for c in self.choices])
+        enemy_choices = [enemy.at_rarity(player.rarity) for player, enemy in zip(self.choices, enemy_upgrades)]
+        taken = set()
+        for index, buff in enumerate(enemy_choices):
+            if random.random() >= 0.2:
+                continue
+            pick = self.pick_enemy(RARITY_INDEX[buff.rarity], taken)
+            if pick:
+                taken.add(pick["id"])
+                enemy_choices[index] = EnemyChoice(pick)
+        self.choices = [LevelUpChoice(player, enemy) for player, enemy in zip(self.choices, enemy_choices)]
+
+    def pick_enemy(self, rarity, excluded=()):
+        """Random unowned enemy of the rarity, else of the highest lower rarity that has one."""
+        candidates = [enemy for enemy in self.enemy_definitions
+                      if RARITY_INDEX[enemy["rarity"]] <= rarity and enemy["id"] not in excluded
+                      and all(active["id"] != enemy["id"] for active in self.active_enemies)]
+        if not candidates:
+            return None
+        highest = max(RARITY_INDEX[enemy["rarity"]] for enemy in candidates)
+        return random.choice([enemy for enemy in candidates if RARITY_INDEX[enemy["rarity"]] == highest])
+
+    def choose(self, index):
+        choice = self.choices[index]
+        choice.apply(self)
+        self.state = "play"
+        self.choices = []
+
+    # ---------- input ----------
+    def update_fps_shortcut(self, keys):
+        pressed = keys[self.bindings["fps"]]
+        if self.legacy_fps_shortcut:
+            pressed = (pressed and (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
+                       and (keys[pygame.K_RETURN] or keys[pygame.K_KP_ENTER]))
+        if pressed and not self.fps_shortcut_held and self.state != "paused":
+            self.show_fps = not self.show_fps
+        self.fps_shortcut_held = bool(pressed)
+
+    def resume(self):
+        self.state = self.pause_previous_state
+        self.pause_previous_state = None
+
+    def rebind(self, action, key):
+        other = next((name for name, assigned in self.bindings.items() if assigned == key), None)
+        if other is not None:
+            self.bindings[other] = self.bindings[action]
+        self.bindings[action] = key
+        if action == "fps" or other == "fps":
+            self.legacy_fps_shortcut = False
+
+    def set_pause_tab(self, tab):
+        self.pause_tab = tab
+        self.pause_scroll = 0
+        self.pause_item_rects = []
+        self.pause_selected = None
+        self.binding_rects = []
+        self.run_button_rects = []
+        self.fps_input_rect = None
+        self.stats_tab_rects = []
+        self.pause_detail_scroll = 0
+        self.run_confirmation = None
+        self.pause_message = ""
+
+    def set_stats_tab(self, tab):
+        self.stats_tab = tab
+        self.pause_scroll = 0
+        self.pause_item_rects = []
+        self.pause_selected = None
+        self.pause_detail_scroll = 0
+
+    def pause_definitions(self):
+        if self.stats_tab == "Weapons":
+            return [weapon.definition for weapon in self.player.weapons]
+        if self.stats_tab == "Abilities":
+            return [ability.definition for ability in self.player.abilities]
+        return self.active_enemies or [self.enemy_definitions[0]]
+
+    def run_action(self, action):
+        if action == "Resume":
+            self.resume()
+        elif action in ("Restart", "Quit"):
+            self.run_confirmation = action
+            self.run_button_rects = []
+            self.pause_focus = ("run", 0)
+        elif action == "Cancel":
+            self.run_confirmation = None
+            self.run_button_rects = []
+            self.pause_focus = ("run", 0)
+        elif action == "Confirm":
+            if self.run_confirmation == "Restart":
+                self.reset()
+            elif self.run_confirmation == "Quit":
+                self.quit_requested = True
+
+    def navigate_pause(self, key):
+        directions = {self.bindings["move_up"]: "up", self.bindings["move_down"]: "down",
+                      self.bindings["move_left"]: "left", self.bindings["move_right"]: "right"}
+        direction = directions.get(key)
+        group, index = self.pause_focus
+        tabs = ("Stats", "Settings", "Run")
+        stats_tabs = ("Weapons", "Abilities", "Enemies")
+        if direction:
+            if group == "tabs":
+                if direction in ("left", "right"):
+                    index = max(0, min(len(tabs) - 1, index + (-1 if direction == "left" else 1)))
+                elif direction == "down":
+                    if self.pause_tab == "Stats":
+                        group, index = "stats_tabs", stats_tabs.index(self.stats_tab)
+                    elif self.pause_tab == "Settings":
+                        group, index = "settings", 0
+                    else:
+                        group, index = "run", 0
+            elif group == "stats_tabs":
+                if direction in ("left", "right"):
+                    index = max(0, min(len(stats_tabs) - 1, index + (-1 if direction == "left" else 1)))
+                elif direction == "up":
+                    group, index = "tabs", tabs.index(self.pause_tab)
+                elif direction == "down" and self.pause_definitions():
+                    group, index = "items", 0
+            elif group == "items":
+                if direction == "up":
+                    if index == 0:
+                        group, index = "stats_tabs", stats_tabs.index(self.stats_tab)
+                    else:
+                        index -= 1
+                elif direction == "down":
+                    index = min(len(self.pause_definitions()) - 1, index + 1)
+                elif direction == "right" and self.pause_selected is not None:
+                    group = "detail"
+            elif group == "detail":
+                if direction == "left":
+                    group, index = "items", self.pause_selected
+                elif direction in ("up", "down"):
+                    delta = -60 if direction == "up" else 60
+                    self.pause_detail_scroll = max(0, min(self.pause_detail_scroll_max,
+                                                          self.pause_detail_scroll + delta))
+            elif group in ("settings", "run"):
+                count = len(DEFAULT_BINDINGS) + 1 if group == "settings" else (2 if self.run_confirmation else 3)
+                if direction == "up":
+                    if index == 0:
+                        group, index = "tabs", tabs.index(self.pause_tab)
+                    else:
+                        index -= 1
+                elif direction == "down":
+                    index = min(count - 1, index + 1)
+            self.pause_focus = (group, index)
+            self.pause_focus_reveal = True
+        elif key == self.bindings["select"]:
+            if group == "tabs":
+                self.set_pause_tab(tabs[index])
+            elif group == "stats_tabs":
+                self.set_stats_tab(stats_tabs[index])
+            elif group == "items":
+                self.pause_selected = index
+                self.pause_detail_scroll = 0
+            elif group == "settings":
+                if index == 0:
+                    self.editing_fps = True
+                    self.fps_input = ""
+                    self.pause_message = "Move to adjust, type 30-360, then Select. Esc cancels."
+                else:
+                    self.rebinding_action = DEFAULT_BINDINGS[index - 1][0]
+                    self.pause_message = "Press a key to bind; Select or right-click cancels."
+            elif group == "run":
+                buttons = ("Confirm", "Cancel") if self.run_confirmation else ("Resume", "Restart", "Quit")
+                self.run_action(buttons[index])
+
+    def event_loop(self, event):
+        super().event_loop(event)
+        if event.type == pygame.KEYDOWN:
+            if self.state == "paused":
+                if self.rebinding_action is not None:
+                    if event.key == self.bindings["select"]:
+                        self.rebinding_action = None
+                        self.pause_message = "Binding cancelled."
+                    elif event.key == pygame.K_UNKNOWN:
+                        self.pause_message = "This key cannot be bound. Try another key."
+                    else:
+                        self.rebind(self.rebinding_action, event.key)
+                        self.rebinding_action = None
+                        self.pause_message = "Binding updated."
+                elif self.editing_fps:
+                    if (event.key == pygame.K_ESCAPE and event.key not in
+                            (self.bindings["select"], self.bindings["move_up"], self.bindings["move_down"],
+                             self.bindings["move_left"], self.bindings["move_right"])):
+                        self.editing_fps = False
+                        self.pause_message = "Framerate change cancelled."
+                    elif (event.key == self.bindings["select"]
+                          or (event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+                              and event.key not in (self.bindings["move_up"], self.bindings["move_down"],
+                                                    self.bindings["move_left"], self.bindings["move_right"]))):
+                        if self.fps_input and 30 <= int(self.fps_input) <= 360:
+                            self.target_fps = int(self.fps_input)
+                            self.editing_fps = False
+                            self.pause_message = "Framerate updated."
+                        else:
+                            self.pause_message = "Enter a framerate between 30 and 360."
+                    elif event.key in (self.bindings["move_up"], self.bindings["move_down"],
+                                       self.bindings["move_left"], self.bindings["move_right"]):
+                        adjustments = {self.bindings["move_up"]: 1, self.bindings["move_down"]: -1,
+                                       self.bindings["move_left"]: -10, self.bindings["move_right"]: 10}
+                        value = int(self.fps_input) if self.fps_input else self.target_fps
+                        self.fps_input = str(max(30, min(360, value + adjustments[event.key])))
+                    elif event.key == pygame.K_BACKSPACE:
+                        self.fps_input = self.fps_input[:-1]
+                    elif len(self.fps_input) < 3:
+                        character = getattr(event, "unicode", "")
+                        if len(character) == 1 and character in "0123456789":
+                            self.fps_input += character
+                elif event.key == self.bindings["pause"]:
+                    if self.run_confirmation:
+                        self.run_confirmation = None
+                        self.pause_focus = ("run", 0)
+                    else:
+                        self.resume()
+                else:
+                    self.navigate_pause(event.key)
+                return
+            if event.key == self.bindings["pause"]:
+                self.pause_previous_state = self.state
+                self.state = "paused"
+                self.pause_scroll = 0
+                self.pause_message = ""
+                self.pause_focus = ("tabs", ("Stats", "Settings", "Run").index(self.pause_tab))
+            elif self.state in ("pick_weapon", "pick_player"):
+                if event.key in (self.bindings["move_left"], self.bindings["move_up"]):
+                    self.choice_selected = max(0, self.choice_selected - 1)
+                elif event.key in (self.bindings["move_right"], self.bindings["move_down"]):
+                    self.choice_selected = min(len(self.choices) - 1, self.choice_selected + 1)
+                elif event.key == self.bindings["select"]:
+                    self.choose(self.choice_selected)
+                else:
+                    for index in range(3):
+                        if event.key == self.bindings[f"choice_{index + 1}"]:
+                            self.choose(index)
+                            break
+            elif self.state == "dead" and event.key in (self.bindings["restart"], self.bindings["select"]):
+                self.reset()
+        elif self.state == "paused":
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3 and self.rebinding_action is not None:
+                self.rebinding_action = None
+                self.pause_message = "Binding cancelled."
+            elif event.type == pygame.MOUSEWHEEL:
+                local = self.get_position_local(pygame.mouse.get_pos())
+                if self.pause_tab == "Stats" and self.pause_detail_rect and self.pause_detail_rect.collidepoint(local):
+                    self.pause_detail_scroll = max(
+                        0, min(self.pause_detail_scroll_max, self.pause_detail_scroll - event.y * 60))
+                else:
+                    self.pause_scroll = max(0, min(self.pause_scroll_max, self.pause_scroll - event.y * 60))
+                    self.pause_item_rects = []
+                    self.binding_rects = []
+            elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                  and self.rebinding_action is None and not self.editing_fps):
+                local = self.get_position_local(event.pos)
+                for tab, rect in self.pause_tab_rects:
+                    if rect.collidepoint(local):
+                        self.set_pause_tab(tab)
+                        self.pause_focus = ("tabs", ("Stats", "Settings", "Run").index(tab))
+                        break
+                else:
+                    if self.pause_tab == "Stats":
+                        for tab, rect in self.stats_tab_rects:
+                            if rect.collidepoint(local):
+                                self.set_stats_tab(tab)
+                                self.pause_focus = ("stats_tabs", ("Weapons", "Abilities", "Enemies").index(tab))
+                                break
+                        else:
+                            for index, rect in self.pause_item_rects:
+                                if rect.collidepoint(local):
+                                    self.pause_selected = index
+                                    self.pause_focus = ("items", index)
+                                    self.pause_detail_scroll = 0
+                                    break
+                    elif self.pause_tab == "Settings":
+                        if self.fps_input_rect and self.fps_input_rect.collidepoint(local):
+                            self.editing_fps = True
+                            self.pause_focus = ("settings", 0)
+                            self.fps_input = ""
+                            self.pause_message = "Move to adjust, type 30-360, then Select. Esc cancels."
+                        else:
+                            for action, rect in self.binding_rects:
+                                if rect.collidepoint(local):
+                                    self.rebinding_action = action
+                                    self.pause_focus = ("settings", next(
+                                        i + 1 for i, binding in enumerate(DEFAULT_BINDINGS) if binding[0] == action))
+                                    self.pause_message = "Press a key to bind; Select or right-click cancels."
+                                    break
+                    elif self.pause_tab == "Run":
+                        for action, rect in self.run_button_rects:
+                            if rect.collidepoint(local):
+                                self.run_action(action)
+                                break
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.state in ("pick_weapon", "pick_player"):
+            local = self.get_position_local(event.pos)
+            for i, rect in enumerate(self.card_rects):
+                if rect.collidepoint(local):
+                    self.choose(i)
+                    break
+
+    # ---------- drawing ----------
+    def draw_loop(self, target_surface):
+        surface = self.world.image
+        if surface.get_size() != (self.width, self.height):
+            surface = pygame.Surface((self.width, self.height))
+        self.draw_world(surface)
+        self.world.image = surface
+        self.world.x, self.world.y = self.width / 2, self.height / 2
+        super().draw_loop(target_surface)
+
+    def to_screen(self, pos):
+        return (pos.x - self.player.pos.x + self.width / 2, pos.y - self.player.pos.y + self.height / 2)
+
+    def draw_world(self, surface):
+        player = self.player
+        surface.fill((28, 30, 36))
+        grid = 80
+        ox = -player.pos.x % grid
+        oy = -player.pos.y % grid
+        for gx in range(int(ox) - grid, self.width + grid, grid):
+            surface.fill((40, 43, 52), (gx, 0, 1, self.height))
+        for gy in range(int(oy) - grid, self.height + grid, grid):
+            surface.fill((40, 43, 52), (0, gy, self.width, 1))
+
+        for orb in self.orbs:
+            if orb.lifetime <= ORB_LIFETIME // 8 and orb.lifetime // (FPS // 4) % 2:
+                continue
+            self.orb_sprite.x, self.orb_sprite.y = self.to_screen(orb.pos)
+            self.orb_sprite.scale_x = self.orb_sprite.scale_y = 0.8 + 0.2 * min(orb.value, 4)
+            draw_static_sprite(self.orb_sprite, surface)
+        for enemy in self.enemies:
+            for part in ("tail", "body", "head"):
+                sprite = enemy.sprites[part]
+                sprite.x, sprite.y = self.to_screen(enemy.part_center(part))
+                sprite.rotation = enemy.rotation
+                sprite.draw_loop(surface)
+        for proj in self.projectiles:
+            if proj.explode_frame is not None:
+                progress = proj.explode_frame / EXPLOSION_FRAMES
+                diameter = max(1, int(proj.definition["splash_radius"] * 2 * progress))
+                blast = pygame.transform.smoothscale(
+                    self.projectile_sprites[proj.movement["type"]].image, (diameter, diameter))
+                blast.set_alpha(int(255 * (1 - progress)))
+                center = self.to_screen(proj.pos)
+                surface.blit(blast, blast.get_rect(center=(round(center[0]), round(center[1]))))
+                continue
+            sprite = self.projectile_sprites[proj.movement["type"]]
+            sprite.x, sprite.y = self.to_screen(proj.pos)
+            draw_static_sprite(sprite, surface)
+
+        player.sprite.x, player.sprite.y = self.width / 2, self.height / 2
+        player.sprite.rotation = player.angle
+        if player.invuln % 6 < 3:
+            player.sprite.draw_loop(surface)
+
+        self.draw_hud(surface)
+        if self.state in ("pick_weapon", "pick_player"):
+            self.draw_choices(surface)
+        elif self.state == "dead":
+            self.draw_game_over(surface)
+        elif self.state == "paused":
+            self.draw_pause_menu(surface)
+        if self.show_fps:
+            label = self.font.render(f"FPS: {self.measured_fps:.0f}", True, (255, 255, 255))
+            surface.blit(label, label.get_rect(topright=(self.width - 15, TOP_INSET + 6)))
+
+    def draw_hud(self, surface):
+        player = self.player
+        y = TOP_INSET + 6
+        surface.fill((90, 20, 20), (20, y, 200, 14))
+        surface.fill((220, 50, 50), (20, y, 200 * max(0, player.hp) / player.max_hp, 14))
+        surface.fill((20, 60, 30), (20, y + 20, 200, 10))
+        surface.fill((80, 255, 120), (20, y + 20, 200 * player.xp / player.xp_needed(), 10))
+        seconds = self.frames // FPS
+        text = f"Lv {player.level}   HP {max(0, math.ceil(player.hp))}/{player.max_hp}   Kills {self.kills}   {seconds // 60}:{seconds % 60:02d}"
+        surface.blit(self.font.render(text, True, (255, 255, 255)), (20, y + 36))
+        spacing = min(60, max(1, (self.width - 16) / MAX_WEAPONS))
+        scale = min(1, spacing / 60)
+        for index in range(MAX_WEAPONS):
+            x = self.width / 2 + (index - (MAX_WEAPONS - 1) / 2) * spacing
+            y = self.height - 36 * scale - 8
+            self.cooldown_sprite.x, self.cooldown_sprite.y = x, y
+            self.cooldown_sprite.scale_x = self.cooldown_sprite.scale_y = scale
+            if index < len(player.weapons):
+                weapon = player.weapons[index]
+                progress = 1 - weapon.cooldown / weapon.cooldown_total
+                self.cooldown_sprite.change_costume(round(max(0, min(1, progress)) * 32))
+            else:
+                self.cooldown_sprite.change_costume(0)
+            draw_static_sprite(self.cooldown_sprite, surface)
+            if index < len(player.weapons):
+                icon = self.weapon_icons[player.weapons[index].definition["icon"]]
+                icon.x, icon.y = x, y
+                icon.scale_x = icon.scale_y = scale
+                draw_static_sprite(icon, surface)
+        self.draw_ability_hud(surface)
+
+    def draw_ability_hud(self, surface):
+        size, gap = 44, 10
+        left = self.width - 20 - MAX_ABILITIES * size - (MAX_ABILITIES - 1) * gap
+        top = self.height - size - 12
+        for index in range(MAX_ABILITIES):
+            key = self.bindings[f"ability_{index + 1}"]
+            key_name = pygame.key.name(key).title()
+            rect = pygame.Rect(left + index * (size + gap), top, size, size)
+            surface.fill((20, 22, 28), rect)
+            if index < len(self.player.abilities):
+                ability = self.player.abilities[index]
+                color = RARITIES[RARITY_INDEX[ability.definition["rarity"]]][1]
+                ready = ability.cooldown <= 0
+                surface.fill(color if ready else (70, 72, 80), rect.inflate(-8, -8))
+                icon = self.ability_icons[ability.definition["icon"]]
+                icon.x, icon.y = rect.center
+                icon.scale_x = icon.scale_y = 1
+                draw_static_sprite(icon, surface)
+                if not ready:
+                    fill = int((size - 8) * ability.cooldown / ability.cooldown_total)
+                    if fill:
+                        shade = pygame.Surface((size - 8, fill), pygame.SRCALPHA)
+                        shade.fill((20, 22, 28, 180))
+                        surface.blit(shade, (rect.x + 4, rect.y + 4))
+            pygame.draw.rect(surface, (120, 125, 140), rect, 2)
+            label = self.font.render(key_name, True, (200, 200, 210))
+            if label.get_width() > size + gap:
+                label = pygame.transform.smoothscale(label, (size + gap, label.get_height()))
+            surface.blit(label, label.get_rect(midbottom=(rect.centerx, rect.y - 2)))
+
+    def make_enemy_preview(self, definition):
+        look = definition["look"]
+        sprites = {}
+        for name, part in look["sprites"].items():
+            sprite = clone_sprite(self.enemy_templates[(look["set"], part["sprite"])], part["costumes"][0])
+            sprite.image = tinted_enemy_image(sprite.image, tuple(look["color"]))
+            sprite.scale_x = sprite.scale_y = part["scale"]
+            sprites[name] = sprite
+        enemy = Enemy(Vector(128, 64), 1, 1, 1, sprites, definition)
+        canvas = pygame.Surface((256, 128), pygame.SRCALPHA)
+        for part in ("tail", "body", "head"):
+            center = enemy.part_center(part)
+            sprites[part].x, sprites[part].y = center.x, center.y
+            draw_static_sprite(sprites[part], canvas)
+        bounds = canvas.get_bounding_rect()
+        if not bounds.width or not bounds.height:
+            return canvas
+        image = canvas.subsurface(bounds)
+        scale = min(80 / bounds.width, 50 / bounds.height)
+        return pygame.transform.smoothscale(image, (max(1, round(bounds.width * scale)),
+                                                     max(1, round(bounds.height * scale))))
+
+    def pause_item_stats(self, tab, definition, index):
+        if tab == "Weapons":
+            stats = definition["stats"]
+            player = self.player
+            lines = [
+                f"Damage per projectile: {player.damage * stats['damage'] / 100:g}",
+                f"Cooldown: {max(1, player.fire_delay * stats['cooldown'] / 100) / FPS:g} s",
+                f"Projectile speed: {player.projectile_speed * stats['projectile_speed'] / 100:g} / frame",
+                f"Projectile life: {player.projectile_life * stats['projectile_life'] / 100 / FPS:g} s",
+            ]
+            for number, shot in enumerate(definition["projectiles"], 1):
+                projectile = self.projectile_definitions[shot["type"]]
+                lines.append(f"Group {number}: {shot['count'] + player.shots - 1} {shot['type']}, "
+                             f"{shot['movement']}, spread {shot['spread_degrees']} deg")
+                lines.append(f"Pierce: {player.pierce + projectile['pierce']}, radius: {projectile['radius']}")
+                if projectile["knockback"]:
+                    lines.append(f"Knockback: {projectile['knockback']:g}")
+                if projectile["splash_radius"]:
+                    lines.append(f"Splash radius: {projectile['splash_radius']:g}")
+                if shot["movement"] == "homing":
+                    lines.append(f"Seek range: {shot['seek_range']:g}, turn: {shot['turn_rate_degrees']:g} deg/frame")
+                if shot.get("delay_frames", 0):
+                    lines.append(f"Group delay: {shot['delay_frames']} frames")
+            return lines
+        if tab == "Abilities":
+            ability = self.player.abilities[index]
+            lines = [f"Cooldown: {ability.cooldown_total / FPS:g} s",
+                     f"Ready in: {ability.cooldown / FPS:g} s"]
+            labels = {"speed": "Dash boost", "radius": "Radius", "knockback": "Knockback",
+                      "heal_percent": "Max HP restored"}
+            for key, label in labels.items():
+                if key in definition:
+                    suffix = "%" if key == "heal_percent" else ""
+                    lines.append(f"{label}: {definition[key]:g}{suffix}")
+            if "damage" in definition:
+                lines.append(f"Damage: {self.player.damage * definition['damage'] / 10:g}")
+            if "duration_frames" in definition:
+                lines.append(f"Duration: {definition['duration_frames'] / FPS:g} s")
+            return lines
+        lines = ["Base stat multipliers:"]
+        for key, label in (("hp", "HP"), ("speed", "Speed"), ("damage", "Damage"), ("xp_drop", "XP drop")):
+            lines.append(f"{label}: {definition['stats'][key]}%")
+        movement = definition["movement"]
+        lines.append(f"Movement: {movement['type'].replace('_', ' ').title()}")
+        if movement["type"] == "zigzag":
+            lines.append(f"Zigzag: {movement['amplitude_degrees']} deg / {movement['period_frames']} frames")
+        for ability in definition["abilities"]:
+            if ability["type"] == "dash":
+                lines.append(f"Dash: x{ability['boost']:g} every {ability['interval_frames']} frames")
+            elif ability["type"] == "regenerate":
+                lines.append(f"Regeneration: {ability['percent_per_second']:g}% HP / s")
+            elif ability["type"] == "explode_on_death":
+                lines.append(f"Death explosion: radius {ability['radius']}, {ability['damage_percent']}% damage")
+        return lines
+
+    def draw_pause_menu(self, surface):
+        overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 195))
+        surface.blit(overlay, (0, 0))
+        panel = pygame.Rect(60, TOP_INSET + 20, self.width - 120, self.height - TOP_INSET - 60)
+        surface.fill((35, 38, 48), panel)
+        pygame.draw.rect(surface, (120, 125, 140), panel, 2)
+        title = self.big_font.render("Paused", True, (120, 220, 255))
+        surface.blit(title, (panel.x + 20, panel.y + 12))
+        pause_key = pygame.key.name(self.bindings["pause"]).title()
+        select_key = pygame.key.name(self.bindings["select"]).title()
+        hint = self.font.render(f"Move: navigate  |  {select_key}: select  |  {pause_key}: resume",
+                                True, (200, 200, 210))
+        surface.blit(hint, (panel.x + 22, panel.y + 68))
+
+        self.pause_tab_rects = []
+        for index, tab in enumerate(("Stats", "Settings", "Run")):
+            rect = pygame.Rect(panel.x + 20 + index * 150, panel.bottom - 42, 140, 32)
+            self.pause_tab_rects.append((tab, rect))
+            surface.fill((80, 110, 135) if tab == self.pause_tab else (55, 59, 72), rect)
+            if self.pause_focus == ("tabs", index):
+                pygame.draw.rect(surface, (255, 255, 255), rect, 2)
+            label = self.font.render(tab, True, (255, 255, 255))
+            surface.blit(label, label.get_rect(center=rect.center))
+
+        if self.pause_tab == "Stats":
+            self.draw_pause_stats(surface, panel)
+        elif self.pause_tab == "Settings":
+            self.draw_pause_settings(surface, panel)
+        else:
+            self.draw_pause_run(surface, panel)
+        self.pause_focus_reveal = False
+        message = self.pause_message
+        if not message and self.pause_tab == "Settings":
+            message = "Select a control to rebind it or change the framerate."
+        if message:
+            surface.blit(self.font.render(message, True, (200, 200, 210)),
+                         (panel.x + 20, panel.bottom - 70))
+
+    def draw_pause_stats(self, surface, panel):
+        self.stats_tab_rects = []
+        for index, tab in enumerate(("Weapons", "Abilities", "Enemies")):
+            rect = pygame.Rect(panel.x + 20 + index * 150, panel.y + 100, 140, 34)
+            self.stats_tab_rects.append((tab, rect))
+            surface.fill((80, 110, 135) if tab == self.stats_tab else (55, 59, 72), rect)
+            if self.pause_focus == ("stats_tabs", index):
+                pygame.draw.rect(surface, (255, 255, 255), rect, 2)
+            label = self.font.render(tab, True, (255, 255, 255))
+            surface.blit(label, label.get_rect(center=rect.center))
+
+        definitions = self.pause_definitions()
+        if self.stats_tab == "Weapons":
+            empty = "No weapons equipped."
+        elif self.stats_tab == "Abilities":
+            empty = "No abilities equipped yet."
+        else:
+            empty = "No enemies in the spawn pool."
+
+        content = pygame.Rect(panel.x + 20, panel.y + 145, panel.width - 350, panel.height - 230)
+        detail = pygame.Rect(content.right + 10, content.y, 300, content.height)
+        self.pause_detail_rect = detail
+        rows = []
+        for definition in definitions:
+            lines = self.wrap(definition["description"], content.width - 110)
+            rows.append((definition, lines, max(64, 38 + 22 * len(lines))))
+        self.pause_scroll_max = max(0, sum(height + 8 for _, _, height in rows) - content.height)
+        self.pause_scroll = min(self.pause_scroll, self.pause_scroll_max)
+        if self.pause_focus_reveal and self.pause_focus[0] == "items":
+            selected_index = self.pause_focus[1]
+            row_top = sum(height + 8 for _, _, height in rows[:selected_index])
+            row_bottom = row_top + rows[selected_index][2]
+            self.pause_scroll = max(0, min(self.pause_scroll_max,
+                max(row_bottom - content.height, min(self.pause_scroll, row_top))))
+        self.pause_item_rects = []
+        previous_clip = surface.get_clip()
+        surface.set_clip(content.clip(previous_clip))
+        y = content.y - self.pause_scroll
+        if not rows:
+            surface.blit(self.font.render(empty, True, (200, 200, 210)), (content.x + 10, y + 10))
+        for index, (definition, lines, height) in enumerate(rows):
+            rect = pygame.Rect(content.x, y, content.width, height)
+            surface.fill((70, 85, 100) if index == self.pause_selected else (50, 54, 65), rect)
+            if self.pause_focus == ("items", index):
+                pygame.draw.rect(surface, (255, 255, 255), rect, 2)
+            color = RARITIES[RARITY_INDEX[definition["rarity"]]][1]
+            heading = f'{definition["name"]} - {definition["rarity"]}'
+            visible_rect = rect.clip(content)
+            if visible_rect.height:
+                self.pause_item_rects.append((index, visible_rect))
+            surface.set_clip(content.clip(previous_clip).clip(pygame.Rect(rect.x, rect.y, rect.width - 100, rect.height)))
+            surface.blit(self.font.render(heading, True, color), (rect.x + 10, rect.y + 8))
+            for line_index, line in enumerate(lines):
+                surface.blit(self.font.render(line, True, (200, 200, 210)),
+                             (rect.x + 10, rect.y + 32 + line_index * 22))
+            surface.set_clip(content.clip(previous_clip))
+            if self.stats_tab == "Enemies":
+                image = self.enemy_previews[definition["id"]]
+            else:
+                icons = self.weapon_icons if self.stats_tab == "Weapons" else self.ability_icons
+                image = transformed_static_image(icons[definition["icon"]].image, (48, 48), 0)
+            surface.blit(image, image.get_rect(center=(rect.right - 50, rect.centery)))
+            y += height + 8
+        surface.set_clip(previous_clip)
+        surface.fill((44, 47, 58), detail)
+        pygame.draw.rect(surface, (100, 105, 120), detail, 1)
+        if self.pause_focus[0] == "detail":
+            pygame.draw.rect(surface, (255, 255, 255), detail, 2)
+        if self.pause_selected is None:
+            for index, line in enumerate(self.wrap("Select an item to see its stats.", detail.width - 24)):
+                surface.blit(self.font.render(line, True, (200, 200, 210)),
+                             (detail.x + 12, detail.y + 12 + index * 22))
+        else:
+            definition = definitions[self.pause_selected]
+            color = RARITIES[RARITY_INDEX[definition["rarity"]]][1]
+            surface.blit(self.font.render(definition["name"], True, color), (detail.x + 12, detail.y + 12))
+            stats_rect = pygame.Rect(detail.x + 12, detail.y + 42, detail.width - 24, detail.height - 54)
+            lines = []
+            for stat in self.pause_item_stats(self.stats_tab, definition, self.pause_selected):
+                lines.extend(self.wrap(stat, stats_rect.width))
+            self.pause_detail_scroll_max = max(0, len(lines) * 22 - stats_rect.height)
+            self.pause_detail_scroll = min(self.pause_detail_scroll, self.pause_detail_scroll_max)
+            surface.set_clip(stats_rect.clip(previous_clip))
+            for index, line in enumerate(lines):
+                surface.blit(self.font.render(line, True, (200, 200, 210)),
+                             (stats_rect.x, stats_rect.y + index * 22 - self.pause_detail_scroll))
+            surface.set_clip(previous_clip)
+    def draw_pause_settings(self, surface, panel):
+        label = self.font.render("Target framerate (30-360):", True, (255, 255, 255))
+        surface.blit(label, (panel.x + 20, panel.y + 103))
+        self.fps_input_rect = pygame.Rect(panel.x + 270, panel.y + 96, 130, 32)
+        surface.fill((80, 110, 135), self.fps_input_rect)
+        if self.pause_focus == ("settings", 0):
+            pygame.draw.rect(surface, (255, 255, 255), self.fps_input_rect, 2)
+        value = self.fps_input + "_" if self.editing_fps else str(self.target_fps)
+        surface.blit(self.font.render(value, True, (255, 255, 255)), (self.fps_input_rect.x + 10, self.fps_input_rect.y + 6))
+        viewport = pygame.Rect(panel.x + 20, panel.y + 140, panel.width - 40, panel.height - 225)
+        self.pause_scroll_max = max(0, len(DEFAULT_BINDINGS) * 38 - viewport.height)
+        self.pause_scroll = min(self.pause_scroll, self.pause_scroll_max)
+        if self.pause_focus_reveal and self.pause_focus[0] == "settings" and self.pause_focus[1] > 0:
+            row_top = (self.pause_focus[1] - 1) * 38
+            self.pause_scroll = max(0, min(self.pause_scroll_max,
+                max(row_top + 32 - viewport.height, min(self.pause_scroll, row_top))))
+        self.binding_rects = []
+        previous_clip = surface.get_clip()
+        surface.set_clip(viewport.clip(previous_clip))
+        for index, (action, name, _) in enumerate(DEFAULT_BINDINGS):
+            rect = pygame.Rect(viewport.x, viewport.y + index * 38 - self.pause_scroll, viewport.width, 32)
+            visible = rect.clip(viewport)
+            if visible.height:
+                self.binding_rects.append((action, visible))
+            surface.fill((50, 54, 65), rect)
+            if self.pause_focus == ("settings", index + 1):
+                pygame.draw.rect(surface, (255, 255, 255), rect, 2)
+            if action.startswith("ability_"):
+                slot = int(action[-1]) - 1
+                if slot < len(self.player.abilities):
+                    name += f" ({self.player.abilities[slot].definition['name']})"
+            key_name = pygame.key.name(self.bindings[action]).title()
+            if action == "fps" and self.legacy_fps_shortcut:
+                key_name = "Shift + Tab + Enter"
+            surface.blit(self.font.render(name, True, (255, 255, 255)), (rect.x + 10, rect.y + 6))
+            key_label = self.font.render(key_name, True, (120, 220, 255))
+            surface.blit(key_label, key_label.get_rect(midright=(rect.right - 12, rect.centery)))
+        surface.set_clip(previous_clip)
+
+    def draw_pause_run(self, surface, panel):
+        self.pause_scroll_max = 0
+        self.run_button_rects = []
+        if self.run_confirmation:
+            title = "Quit the game?" if self.run_confirmation == "Quit" else "Restart the current run?"
+            surface.blit(self.font.render(title, True, (255, 255, 255)), (panel.x + 20, panel.y + 105))
+            buttons = ("Confirm", "Cancel")
+        else:
+            buttons = ("Resume", "Restart", "Quit")
+        for index, action in enumerate(buttons):
+            rect = pygame.Rect(panel.x + 20, panel.y + 145 + index * 52, 220, 42)
+            self.run_button_rects.append((action, rect))
+            surface.fill((80, 110, 135), rect)
+            if self.pause_focus == ("run", index):
+                pygame.draw.rect(surface, (255, 255, 255), rect, 2)
+            label = self.font.render(action, True, (255, 255, 255))
+            surface.blit(label, label.get_rect(center=rect.center))
+
+    def draw_choices(self, surface):
+        overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 160))
+        surface.blit(overlay, (0, 0))
+        if self.state == "pick_weapon":
+            title = "Choose your starting weapon"
+        else:
+            title = "LEVEL UP! Choose an upgrade"
+        label = self.big_font.render(title, True, (120, 220, 255))
+        surface.blit(label, label.get_rect(center=(self.width / 2, self.height * 0.2)))
+        select_key = pygame.key.name(self.bindings["select"]).title()
+        hint = self.font.render(f"Move to choose  |  {select_key}: select", True, (200, 200, 210))
+        surface.blit(hint, hint.get_rect(center=(self.width / 2, self.height * 0.2 + 38)))
+
+        card_w, card_h, gap = 240, 330 if self.state == "pick_player" else 260, 30
+        total = 3 * card_w + 2 * gap
+        left = (self.width - total) / 2
+        top = self.height / 2 - card_h / 2
+        self.card_rects = []
+        for i, choice in enumerate(self.choices):
+            rect = pygame.Rect(left + i * (card_w + gap), top, card_w, card_h)
+            self.card_rects.append(rect)
+            hovered = rect.collidepoint(self.get_position_local(pygame.mouse.get_pos()))
+            surface.fill(choice.color, rect)
+            surface.fill((70, 75, 95) if hovered else (45, 48, 62), rect.inflate(-6, -6))
+            if i == self.choice_selected:
+                pygame.draw.rect(surface, (255, 255, 255), rect.inflate(-8, -8), 3)
+            key_name = pygame.key.name(self.bindings[f"choice_{i + 1}"]).title()
+            key_font = self.big_font if len(key_name) <= 2 else self.font
+            surface.blit(key_font.render(key_name, True, choice.color), (rect.x + 14, rect.y + 10))
+            if isinstance(choice, LevelUpChoice):
+                for heading, item, offset in (("PLAYER", choice.player_choice, 50),
+                                               ("ENEMIES", choice.enemy_choice, 180)):
+                    label = self.font.render(f"{heading} - {item.rarity}", True, item.color)
+                    surface.blit(label, label.get_rect(midtop=(rect.centerx, rect.y + offset)))
+                    name_label = self.font.render(item.name, True, (255, 255, 255))
+                    surface.blit(name_label, name_label.get_rect(center=(rect.centerx, rect.y + offset + 30)))
+                    for n, line in enumerate(self.wrap(item.desc, card_w - 30)):
+                        line_label = self.font.render(line, True, (200, 200, 210))
+                        surface.blit(line_label, line_label.get_rect(center=(rect.centerx, rect.y + offset + 55 + n * 22)))
+                    if isinstance(item, (WeaponChoice, AbilityChoice)):
+                        item.icon.x, item.icon.y = rect.right - 28, rect.y + 28
+                        item.icon.scale_x = item.icon.scale_y = 1
+                        draw_static_sprite(item.icon, surface)
+                surface.fill((100, 105, 120), (rect.x + 15, rect.y + 165, card_w - 30, 2))
+                continue
+            if isinstance(choice, WeaponChoice):
+                choice.icon.x, choice.icon.y = rect.right - 28, rect.y + 28
+                choice.icon.scale_x = choice.icon.scale_y = 1
+                draw_static_sprite(choice.icon, surface)
+            rarity_label = self.font.render(choice.rarity, True, choice.color)
+            surface.blit(rarity_label, rarity_label.get_rect(midtop=(rect.centerx, rect.y + 56)))
+            name_label = self.font.render(choice.name, True, (255, 255, 255))
+            surface.blit(name_label, name_label.get_rect(center=(rect.centerx, rect.y + 100)))
+            for n, line in enumerate(self.wrap(choice.desc, card_w - 30)):
+                line_label = self.font.render(line, True, (200, 200, 210))
+                surface.blit(line_label, line_label.get_rect(center=(rect.centerx, rect.y + 135 + n * 22)))
+            if isinstance(choice, WeaponChoice) and self.state == "pick_weapon" and choice.enemy:
+                enemy = choice.enemy
+                color = RARITIES[RARITY_INDEX[enemy["rarity"]]][1]
+                surface.fill((100, 105, 120), (rect.x + 15, rect.bottom - 62, card_w - 30, 2))
+                heading = self.font.render("Adds enemy:", True, (200, 200, 210))
+                surface.blit(heading, heading.get_rect(midtop=(rect.centerx, rect.bottom - 54)))
+                enemy_label = self.font.render(f"{enemy['name']} - {enemy['rarity']}", True, color)
+                surface.blit(enemy_label, enemy_label.get_rect(midtop=(rect.centerx, rect.bottom - 32)))
+
+    def wrap(self, text, width):
+        lines, current = [], ""
+        for word in text.split():
+            trial = f"{current} {word}".strip()
+            if self.font.size(trial)[0] > width and current:
+                lines.append(current)
+                current = word
+            else:
+                current = trial
+        lines.append(current)
+        return lines
+
+    def draw_game_over(self, surface):
+        overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        overlay.fill((80, 0, 0, 150))
+        surface.blit(overlay, (0, 0))
+        restart_key = pygame.key.name(self.bindings["restart"]).title()
+        select_key = pygame.key.name(self.bindings["select"]).title()
+        for text, dy, font in (("YOU DIED", -20, self.big_font),
+                               (f"Level {self.player.level}  Kills {self.kills}   -   "
+                                f"press {restart_key} or {select_key} to restart", 30, self.font)):
+            label = font.render(text, True, (255, 255, 255))
+            surface.blit(label, label.get_rect(center=(self.width / 2, self.height / 2 + dy)))
+
+
+def advance_screen_updates(accumulator, elapsed_ms):
+    accumulator += elapsed_ms * FPS
+    while accumulator >= 1000:
+        Pyscreen.update_screen_loop()
+        accumulator -= 1000
+    return accumulator
+
+
+def main():
+    game = GameWindow()
+    windows.append(game)
+    Pyscreen.selected_window = game
+    clock = pygame.time.Clock()
+    running = True
+    elapsed_ms = 0
+    accumulator = 0
+    while running and game in windows:
+        for event in pygame.event.get():
+            Pyscreen.event_screen_loop(event)
+            if event.type == pygame.QUIT or game.quit_requested:
+                running = False
+        if not running:
+            break
+        game.update_fps_shortcut(pygame.key.get_pressed())
+        game.measured_fps = clock.get_fps()
+        accumulator = advance_screen_updates(accumulator, elapsed_ms)
+        Pyscreen.draw_screen_loop(Pyscreen.screen, Pyscreen.width_ratio, Pyscreen.height_ratio)
+        pygame.display.flip()
+        elapsed_ms = clock.tick(game.target_fps)
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()
