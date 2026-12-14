@@ -1,6 +1,7 @@
 import math
 import random
 import json
+import operator
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import Pyscreen
 from Pyscreen import Sprite, Window, Vector, windows, create_sprite
 
 FPS = 60
+RELOAD_DELAY_FRAMES = FPS // 10
 TOP_INSET = 34  # keeps the HUD clear of the window's top bar
 MAX_ENEMIES = 220
 SPAWN_MARGIN = 40
@@ -271,6 +273,12 @@ def load_weapon_data():
         for stat in ("damage", "cooldown", "projectile_speed", "projectile_life"):
             if weapon["stats"][stat] <= 0:
                 raise ValueError(f"{weapon_id}: {stat} must be positive")
+        magazine_size = weapon["stats"]["magazine_size"]
+        reload_speed = weapon["stats"]["reload_speed"]
+        if type(magazine_size) is not int or magazine_size < 1:
+            raise ValueError(f"{weapon_id}: magazine_size must be a positive integer")
+        if type(reload_speed) not in (int, float) or not math.isfinite(reload_speed) or reload_speed <= 0:
+            raise ValueError(f"{weapon_id}: reload_speed must be a positive number of seconds")
         for shot in weapon["projectiles"]:
             if shot["movement"] not in ("straight", "homing") or shot["count"] < 1:
                 raise ValueError(f"{weapon_id}: invalid projectile movement or count")
@@ -345,6 +353,15 @@ class Weapon:
         self.cooldown = 0.0
         self.cooldown_total = 1.0
         self.pending_shots = []
+        self.ammo = self.definition["stats"]["magazine_size"]
+        self.reload_elapsed = None
+
+    @property
+    def ammo_progress(self):
+        stats = self.definition["stats"]
+        if self.reload_elapsed is None:
+            return self.ammo / stats["magazine_size"]
+        return min(1, max(0, self.reload_elapsed - RELOAD_DELAY_FRAMES) / (stats["reload_speed"] * FPS))
 
 
 class WeaponChoice:
@@ -387,7 +404,10 @@ class Ability:
     def __init__(self, definition):
         self.definition = dict(definition)  # own copy so ability upgrades never touch the shared data
         self.cooldown = 0.0
-        self.cooldown_total = float(definition["cooldown_frames"])
+
+    @property
+    def cooldown_total(self):
+        return float(self.definition["cooldown_frames"])
 
 
 class AbilityChoice:
@@ -418,20 +438,35 @@ MAGNITUDE_WORDS = [
 ]
 
 
-class Upgrade:
-    """values lists one amount per rarity, starting at min_tier; the upgrade cannot appear below it.
+OPERATORS = {"add": operator.add, "sub": operator.sub, "mult": operator.mul, "divide": operator.truediv}
 
-    requires is an optional game -> bool check (e.g. the player owns a given weapon).
+
+class Upgrade:
+    """effects is a list of {"stat", "value", "operator", "max", "min", "of"} dicts, applied in order.
+
+    value is a number, or a list with one number per rarity starting at min_tier; the upgrade cannot
+    appear below min_tier. operator is one of OPERATORS (default add). max and min clamp the stat after
+    the operator and may be a number or the name of another stat on the same target. "of" scales value
+    to that percent of another stat (e.g. restore 50% of max_hp). target maps the game to the objects
+    whose stats change, and requires is an optional game -> bool check (e.g. the weapon is owned).
     """
 
-    def __init__(self, name, desc, min_tier, values, apply, requires=None):
+    def __init__(self, name, desc, min_tier, effects, target, requires=None):
         self.min_index = RARITY_INDEX[min_tier]
-        if len(values) != len(RARITIES) - self.min_index:
-            raise ValueError(f"{name}: needs one value for each rarity from {min_tier} up")
+        tiers = len(RARITIES) - self.min_index
+        self.effects = []
+        for effect in effects:
+            effect = {"operator": "add", "max": None, "min": None, **effect}
+            if effect["operator"] not in OPERATORS:
+                raise ValueError(f"{name}: unknown operator {effect['operator']!r}")
+            if not isinstance(effect["value"], list):
+                effect["value"] = [effect["value"]] * tiers
+            if len(effect["value"]) != tiers:
+                raise ValueError(f"{name}: needs one value for each rarity from {min_tier} up")
+            self.effects.append(effect)
         self.name = name
         self.desc = desc
-        self.values = values
-        self.apply = apply
+        self.target = target
         self.requires = requires
 
     def available(self, game, rarity_index):
@@ -441,7 +476,37 @@ class Upgrade:
         index = RARITY_INDEX[rarity]
         if index < self.min_index:
             raise ValueError(f"{self.name} cannot appear at {rarity}")
-        return Choice(self, rarity, RARITIES[index][1], self.values[index - self.min_index], MAGNITUDE_WORDS[index])
+        return Choice(self, rarity, RARITIES[index][1], index - self.min_index, MAGNITUDE_WORDS[index])
+
+    def display_value(self, offset):
+        """First effect's value for card text; mult and divide show as a percent change."""
+        effect = self.effects[0]
+        value = effect["value"][offset]
+        if effect["operator"] in ("mult", "divide"):
+            value = (value - 1) * 100
+        return f"{round(value, 2):g}"
+
+    def apply(self, game, offset):
+        for target in self.target(game):
+            for effect in self.effects:
+                self._apply_effect(target, effect, offset)
+
+    @staticmethod
+    def _apply_effect(target, effect, offset):
+        def read(stat):
+            return target[stat] if isinstance(target, dict) else getattr(target, stat)
+
+        value = effect["value"][offset]
+        if "of" in effect:
+            value = value * read(effect["of"]) / 100
+        result = OPERATORS[effect["operator"]](read(effect["stat"]), value)
+        for bound, pick in ((effect["max"], min), (effect["min"], max)):
+            if bound is not None:
+                result = pick(result, read(bound) if isinstance(bound, str) else bound)
+        if isinstance(target, dict):
+            target[effect["stat"]] = result
+        else:
+            setattr(target, effect["stat"], result)
 
 
 def roll_rarity(luck=0.0):
@@ -451,17 +516,18 @@ def roll_rarity(luck=0.0):
 
 
 class Choice:
-    def __init__(self, upgrade, rarity, color, value, words):
+    def __init__(self, upgrade, rarity, color, offset, words):
         adverb, adjective = words
         self.name = upgrade.name
-        self.desc = upgrade.desc.format(adv=adverb, Adv=adverb.capitalize(), adj=adjective, value=value)
+        self.desc = upgrade.desc.format(adv=adverb, Adv=adverb.capitalize(), adj=adjective,
+                                        value=upgrade.display_value(offset))
         self.rarity = rarity
         self.color = color
-        self.value = value
+        self.offset = offset
         self.upgrade = upgrade
 
     def apply(self, game):
-        self.upgrade.apply(game, self.value)
+        self.upgrade.apply(game, self.offset)
 
 
 class LevelUpChoice:
@@ -475,132 +541,49 @@ class LevelUpChoice:
         self.enemy_choice.apply(game)
 
 
-def _mult(attr, direction=1):
-    def apply(game, pct):
-        setattr(game.player, attr, getattr(game.player, attr) * (1 + pct / 100) ** direction)
-    return apply
+def load_upgrade_data():
+    with (DATA_DIR / "upgrades.json").open(encoding="utf-8") as file:
+        return json.load(file)
 
 
-def _add(attr):
-    def apply(game, amount):
-        setattr(game.player, attr, getattr(game.player, attr) + amount)
-    return apply
+UPGRADE_DATA = load_upgrade_data()
 
 
-def _max_hp(game, amount):
-    game.player.max_hp += amount
-    game.player.hp += amount
+def _build(spec, target, requires=None):
+    return Upgrade(spec["name"], spec["desc"], spec["min_tier"], spec["effects"], target, requires)
 
 
-def _heal(game, pct):
-    game.player.hp = min(game.player.max_hp, game.player.hp + game.player.max_hp * pct / 100)
-
-
-def _velocity(game, pct):
-    _mult("projectile_speed")(game, pct)
-    _mult("projectile_life")(game, pct / 2)
-
-
-def _buff(attr):
-    def apply(game, pct):
-        setattr(game.enemy_buffs, attr, getattr(game.enemy_buffs, attr) * (1 + pct / 100))
-    return apply
-
-
-def _rich_spoils(game, pct):
-    _buff("xp_drop")(game, pct * 2)
-    _buff("hp")(game, pct)
-
-
-PLAYER_UPGRADES = [
-    Upgrade("Sharpened Shots", "{Adv} increases damage", "Common", [18, 25, 35, 45, 50], _mult("damage")),
-    Upgrade("Rapid Fire", "{Adv} increases fire rate", "Common", [14, 20, 28, 36, 40], _mult("fire_delay", -1)),
-    Upgrade("Swift Boots", "{Adv} increases move speed", "Common", [7, 10, 14, 18, 20], _mult("speed")),
-    Upgrade("Vitality", "{Adv} increases max HP and heals some", "Common", [18, 25, 35, 45, 50], _max_hp),
-    Upgrade("Piercing Rounds", "Shots pierce {adv} more enemies", "Uncommon", [1, 1, 2, 2], _add("pierce")),
-    Upgrade("Multishot", "Fire {adv} more projectiles per shot", "Rare", [1, 1, 2], _add("shots")),
-    Upgrade("Velocity", "{Adv} increases projectile speed and range", "Common", [18, 25, 35, 45, 50], _velocity),
-    Upgrade("Magnet", "{Adv} increases pickup range", "Common", [28, 40, 56, 72, 80], _mult("pickup_range")),
-    Upgrade("Regeneration", "{Adv} increases HP regeneration", "Common", [0.7, 1.0, 1.4, 1.8, 2.0], _add("regen")),
-    Upgrade("Second Wind", "Restores a {adj} amount of HP", "Common", [35, 50, 70, 90, 100], _heal),
-    Upgrade("Fortune", "{Adv} increases luck for better upgrades", "Uncommon", [0.3, 0.4, 0.5, 0.6], _add("luck")),
-]
-
-ENEMY_BUFFS = [
-    Upgrade("Thick Hides", "Enemies become {adv} tougher", "Common", [17, 20, 27, 30, 38], _buff("hp")),
-    Upgrade("Frenzy", "Enemies move {adv} faster", "Common", [6, 7, 9, 10, 12], _buff("speed")),
-    Upgrade("Sharp Claws", "Enemies hit {adv} harder", "Common", [17, 20, 27, 30, 38], _buff("damage")),
-    Upgrade("Swarm", "Enemies spawn {adv} more often", "Common", [17, 20, 27, 30, 38], _buff("spawn")),
-    Upgrade("Rich Spoils", "Enemies drop {adv} more EXP but become {adv} tougher", "Common",
-            [11, 13, 18, 20, 25], _rich_spoils),
-]
-
-# (stat, label, direction, min tier, values) of the upgrades each weapon gets; values are percent changes
-WEAPON_UPGRADE_TEMPLATES = [
-    (("damage",), "damage", 1, "Common", [10, 15, 22, 30, 40]),
-    (("cooldown",), "fire rate", -1, "Uncommon", [10, 15, 22, 30]),
-    (("projectile_speed", "projectile_life"), "projectile speed and range", 1, "Common", [10, 15, 22, 30, 40]),
-]
-
-# percent changes per ability type; every ability can also have its recharge shortened
-ABILITY_UPGRADE_TEMPLATES = {
-    "dash": [(("speed",), "boost", 1, "Common", [10, 15, 22, 30, 40])],
-    "nova": [(("radius",), "radius", 1, "Common", [10, 15, 22, 30, 40]),
-             (("damage",), "damage", 1, "Uncommon", [15, 22, 32, 45]),
-             (("knockback",), "knockback", 1, "Common", [10, 15, 22, 30, 40])],
-    "magnet": [(("radius",), "range", 1, "Common", [15, 25, 35, 50, 70])],
-    "shield": [(("duration_frames",), "duration", 1, "Common", [8, 12, 18, 25, 35])],
-    "heal": [(("heal_percent",), "healing", 1, "Uncommon", [10, 15, 22, 30])],
-}
-ABILITY_COOLDOWN_TEMPLATE = (("cooldown_frames",), "recharge speed", -1, "Uncommon", [10, 15, 22, 30])
-
-
-def _scale_stats(target, stats, direction, pct):
-    for stat in stats:
-        target[stat] *= (1 + pct / 100) ** direction
+PLAYER_UPGRADES = [_build(spec, lambda game: [game.player]) for spec in UPGRADE_DATA["player"]]
+ENEMY_BUFFS = [_build(spec, lambda game: [game.enemy_buffs]) for spec in UPGRADE_DATA["enemy"]]
 
 
 def weapon_upgrades(weapon_definitions):
-    """Upgrades that only improve one weapon and only appear while it is owned."""
+    """Each weapon's own upgrades; they only appear while it is owned and only change that weapon."""
     upgrades = []
     for weapon in weapon_definitions:
         weapon_id = weapon["id"]
 
-        def owned(game, weapon_id=weapon_id):
-            return any(w.definition["id"] == weapon_id for w in game.player.weapons)
+        def held(game, weapon_id=weapon_id):
+            return [w for w in game.player.weapons if w.definition["id"] == weapon_id]
 
-        for stats, label, direction, min_tier, values in WEAPON_UPGRADE_TEMPLATES:
-            def apply(game, pct, weapon_id=weapon_id, stats=stats, direction=direction):
-                for owned_weapon in game.player.weapons:
-                    if owned_weapon.definition["id"] == weapon_id:
-                        _scale_stats(owned_weapon.definition["stats"], stats, direction, pct)
-
-            upgrades.append(Upgrade(f"{weapon['name']}: {label.capitalize()}",
-                                    f"{{Adv}} increases {weapon['name']} {label} (+{{value}}%)",
-                                    min_tier, values, apply, owned))
+        upgrades += [_build(spec, lambda game, held=held: [w.definition["stats"] for w in held(game)],
+                            lambda game, held=held: bool(held(game)))
+                     for spec in UPGRADE_DATA["weapon"].get(weapon_id, [])]
     return upgrades
 
 
 def ability_upgrades(ability_definitions):
-    """Upgrades that only improve one ability and only appear while it is equipped."""
+    """Each ability's own upgrades; they only appear while it is equipped and only change that ability."""
     upgrades = []
     for ability in ability_definitions:
         ability_id = ability["id"]
 
-        def owned(game, ability_id=ability_id):
-            return any(a.definition["id"] == ability_id for a in game.player.abilities)
+        def held(game, ability_id=ability_id):
+            return [a for a in game.player.abilities if a.definition["id"] == ability_id]
 
-        for stats, label, direction, min_tier, values in (
-                ABILITY_UPGRADE_TEMPLATES[ability["type"]] + [ABILITY_COOLDOWN_TEMPLATE]):
-            def apply(game, pct, ability_id=ability_id, stats=stats, direction=direction):
-                for equipped in game.player.abilities:
-                    if equipped.definition["id"] == ability_id:
-                        _scale_stats(equipped.definition, stats, direction, pct)
-                        equipped.cooldown_total = float(equipped.definition["cooldown_frames"])
-
-            upgrades.append(Upgrade(f"{ability['name']}: {label.capitalize()}",
-                                    f"{{Adv}} increases {ability['name']} {label} (+{{value}}%)",
-                                    min_tier, values, apply, owned))
+        upgrades += [_build(spec, lambda game, held=held: [a.definition for a in held(game)],
+                            lambda game, held=held: bool(held(game)))
+                     for spec in UPGRADE_DATA["ability"].get(ability_id, [])]
     return upgrades
 
 
@@ -630,6 +613,7 @@ class GameWindow(Window):
         self.projectile_sprites = {key: create_sprite("projectiles", definition["sprite"], 0, 0)
                                    for key, definition in self.projectile_definitions.items()}
         self.cooldown_sprite = create_sprite("weapons", "weapon_cooldown", 0, 0)
+        self.ammo_sprite = create_sprite("weapons", "weapon_ammo", 0, 0)
         self.ability_definitions = load_ability_data()
         self.player_upgrades = (PLAYER_UPGRADES + weapon_upgrades(self.weapon_definitions)
                                 + ability_upgrades(self.ability_definitions))
@@ -742,16 +726,26 @@ class GameWindow(Window):
     def update_weapons(self, aim):
         player = self.player
         for weapon in player.weapons:
+            if weapon.reload_elapsed is not None:
+                weapon.reload_elapsed += 1
+                if weapon.ammo_progress >= 1:
+                    weapon.ammo = weapon.definition["stats"]["magazine_size"]
+                    weapon.reload_elapsed = None
+                    weapon.cooldown = 0
             pending = weapon.pending_shots
             weapon.pending_shots = []
             for frame, shot, direction in pending:
-                if frame <= self.frames:
+                if (frame <= self.frames
+                        and (weapon.reload_elapsed is None or weapon.reload_elapsed <= RELOAD_DELAY_FRAMES)):
                     self.fire_projectile_group(weapon, shot, direction)
                 else:
                     weapon.pending_shots.append((frame, shot, direction))
             weapon.cooldown = max(0, weapon.cooldown - 1)
-            if (aim.x or aim.y) and weapon.cooldown <= 0:
+            if (aim.x or aim.y) and weapon.cooldown <= 0 and weapon.reload_elapsed is None:
                 self.fire(weapon, aim.normalise())
+                weapon.ammo -= 1
+                if weapon.ammo == 0:
+                    weapon.reload_elapsed = 0
                 weapon.cooldown_total = max(1, player.fire_delay * weapon.definition["stats"]["cooldown"] / 100)
                 weapon.cooldown = weapon.cooldown_total
 
@@ -1445,8 +1439,8 @@ class GameWindow(Window):
         seconds = self.frames // FPS
         text = f"Lv {player.level}   HP {max(0, math.ceil(player.hp))}/{player.max_hp}   Kills {self.kills}   {seconds // 60}:{seconds % 60:02d}"
         surface.blit(self.font.render(text, True, (255, 255, 255)), (20, y + 36))
-        spacing = min(60, max(1, (self.width - 16) / MAX_WEAPONS))
-        scale = min(1, spacing / 60)
+        spacing = min(76, max(1, (self.width - 16) / MAX_WEAPONS))
+        scale = min(1.25, spacing / 60)
         for index in range(MAX_WEAPONS):
             x = self.width / 2 + (index - (MAX_WEAPONS - 1) / 2) * spacing
             y = self.height - 36 * scale - 8
@@ -1464,6 +1458,10 @@ class GameWindow(Window):
                 icon.x, icon.y = x, y
                 icon.scale_x = icon.scale_y = scale
                 draw_static_sprite(icon, surface)
+                self.ammo_sprite.x, self.ammo_sprite.y = x, y - 20 * scale
+                self.ammo_sprite.scale_x = self.ammo_sprite.scale_y = scale
+                self.ammo_sprite.change_costume(round(weapon.ammo_progress * (len(self.ammo_sprite.costumes) - 1)))
+                draw_static_sprite(self.ammo_sprite, surface)
         self.draw_ability_hud(surface)
 
     def draw_ability_hud(self, surface):
@@ -1525,6 +1523,8 @@ class GameWindow(Window):
             lines = [
                 f"Damage per projectile: {player.damage * stats['damage'] / 100:g}",
                 f"Cooldown: {max(1, player.fire_delay * stats['cooldown'] / 100) / FPS:g} s",
+                f"Magazine size: {stats['magazine_size']}",
+                f"Reload time: {stats['reload_speed']:g} s",
                 f"Projectile speed: {player.projectile_speed * stats['projectile_speed'] / 100:g} / frame",
                 f"Projectile life: {player.projectile_life * stats['projectile_life'] / 100 / FPS:g} s",
             ]

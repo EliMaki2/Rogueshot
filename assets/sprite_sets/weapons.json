@@ -1469,7 +1469,7 @@
       ]
     },
     {
-      "name": "tazer",
+      "name": "taser",
       "size": [
         32,
         32
@@ -1907,6 +1907,46 @@
             }
           ]
         }
+      ]
+    },
+    {
+      "name": "weapon_ammo",
+      "size": [32, 4],
+      "hitboxes": [],
+      "costumes": [
+        {"name": "progress_00", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}]},
+        {"name": "progress_01", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [1, 4]]}]},
+        {"name": "progress_02", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [2, 4]]}]},
+        {"name": "progress_03", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [3, 4]]}]},
+        {"name": "progress_04", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [4, 4]]}]},
+        {"name": "progress_05", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [5, 4]]}]},
+        {"name": "progress_06", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [6, 4]]}]},
+        {"name": "progress_07", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [7, 4]]}]},
+        {"name": "progress_08", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [8, 4]]}]},
+        {"name": "progress_09", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [9, 4]]}]},
+        {"name": "progress_10", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [10, 4]]}]},
+        {"name": "progress_11", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [11, 4]]}]},
+        {"name": "progress_12", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [12, 4]]}]},
+        {"name": "progress_13", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [13, 4]]}]},
+        {"name": "progress_14", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [14, 4]]}]},
+        {"name": "progress_15", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [15, 4]]}]},
+        {"name": "progress_16", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [16, 4]]}]},
+        {"name": "progress_17", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [17, 4]]}]},
+        {"name": "progress_18", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [18, 4]]}]},
+        {"name": "progress_19", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [19, 4]]}]},
+        {"name": "progress_20", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [20, 4]]}]},
+        {"name": "progress_21", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [21, 4]]}]},
+        {"name": "progress_22", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [22, 4]]}]},
+        {"name": "progress_23", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [23, 4]]}]},
+        {"name": "progress_24", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [24, 4]]}]},
+        {"name": "progress_25", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [25, 4]]}]},
+        {"name": "progress_26", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [26, 4]]}]},
+        {"name": "progress_27", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [27, 4]]}]},
+        {"name": "progress_28", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [28, 4]]}]},
+        {"name": "progress_29", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [29, 4]]}]},
+        {"name": "progress_30", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [30, 4]]}]},
+        {"name": "progress_31", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [31, 4]]}]},
+        {"name": "progress_32", "shapes": [{"type": "rect", "color": [20, 60, 30], "width": 0, "points": [[0, 0], [32, 4]]}, {"type": "rect", "color": [80, 255, 120], "width": 0, "points": [[0, 0], [32, 4]]}]}
       ]
     },
     {
