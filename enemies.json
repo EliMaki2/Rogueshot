@@ -1,90 +1,90 @@
 [
   {
-    "id": "grunt", "name": "Grunt", "rarity": "Common", "description": "The standard enemy. Grows stronger over time.",
-    "look": {"set": "enemies", "color": [220, 100, 100], "sprites": {
-      "head":{"sprite": "head", "costumes": [1], "scale": 0.5},
+    "id": "chaser", "name": "Chaser", "rarity": "Common", "description": "Simple horde chaser, the most balenced.",
+    "look": {"set": "enemies", "color": [220, 150, 150], "sprites": {
+      "head":{"sprite": "head", "costumes": [1], "scale": 0.4},
       "body":{"sprite": "body", "costumes": [0], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [3], "scale": 0.5}
+      "tail":{"sprite": "tail", "costumes": [0], "scale": 0.4}
     }},
     "stats": {"hp": 100, "speed": 100, "damage": 100, "xp_drop": 100},
     "movement": {"type": "chase"},
     "abilities": []
   },
   {
-    "id": "swarmer", "name": "Swarmer", "rarity": "Common", "description": "Small, fast and fragile.",
-    "look": {"set": "enemies", "color": [200, 150, 150], "sprites": {
-      "head":{"sprite": "head", "costumes": [0], "scale": 0.7},
-      "body":{"sprite": "body", "costumes": [2], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [2], "scale": 0.5}
+    "id": "runner", "name": "Runner", "rarity": "Common", "description": "Small and fast, don't get overwhelmed.",
+    "look": {"set": "enemies", "color": [200, 180, 150], "sprites": {
+      "head":{"sprite": "head", "costumes": [0], "scale": 0.3},
+      "body":{"sprite": "body", "costumes": [2], "scale": 0.4},
+      "tail":{"sprite": "tail", "costumes": [2], "scale": 0.2}
     }},
-    "stats": {"hp": 50, "speed": 135, "damage": 60, "xp_drop": 60},
+    "stats": {"hp": 50, "speed": 135, "damage": 60, "xp_drop": 70},
     "movement": {"type": "chase"},
     "abilities": []
   },
   {
-    "id": "crawler", "name": "Crawler", "rarity": "Common", "description": "Slow but tough.",
+    "id": "tanker", "name": "Tanker", "rarity": "Common", "description": "Slow but tough, needs to be focused on.",
     "look": {"set": "enemies", "color": [170, 60, 60], "sprites": {
-      "head":{"sprite": "head", "costumes": [3], "scale": 0.5},
+      "head":{"sprite": "head", "costumes": [3], "scale": 0.6},
       "body":{"sprite": "body", "costumes": [0], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [0], "scale": 0.5}
+      "tail":{"sprite": "tail", "costumes": [0], "scale": 0.4}
     }},
-    "stats": {"hp": 160, "speed": 70, "damage": 110, "xp_drop": 120},
+    "stats": {"hp": 160, "speed": 65, "damage": 110, "xp_drop": 130},
     "movement": {"type": "chase"},
     "abilities": []
   },
   {
-    "id": "stalker", "name": "Stalker", "rarity": "Uncommon", "description": "Weaves side to side while approaching.",
-    "look": {"set": "enemies", "color": [180, 130, 100], "sprites": {
-      "head":{"sprite": "head", "costumes": [0], "scale": 0.5},
+    "id": "weaver", "name": "Weaver", "rarity": "Uncommon", "description": "Moves erratically, use wide spread attacks.",
+    "look": {"set": "enemies", "color": [250, 200, 200], "sprites": {
+      "head":{"sprite": "head", "costumes": [2], "scale": 0.4},
       "body":{"sprite": "body", "costumes": [1], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [2], "scale": 0.5}
+      "tail":{"sprite": "tail", "costumes": [1], "scale": 0.6}
     }},
-    "stats": {"hp": 90, "speed": 115, "damage": 100, "xp_drop": 150},
-    "movement": {"type": "zigzag", "amplitude_degrees": 50, "period_frames": 70},
+    "stats": {"hp": 95, "speed": 115, "damage": 100, "xp_drop": 140},
+    "movement": {"type": "zigzag", "amplitude_degrees": 60, "period_frames": 60},
     "abilities": []
   },
   {
-    "id": "charger", "name": "Charger", "rarity": "Uncommon", "description": "Periodically lunges at the player.",
-    "look": {"set": "enemies", "color": [240, 150, 100], "sprites": {
-      "head":{"sprite": "head", "costumes": [2], "scale": 0.5},
+    "id": "dasher", "name": "Dasher", "rarity": "Uncommon", "description": "Leaps forward, be careful around tight spaces.",
+    "look": {"set": "enemies", "color": [240, 200, 100], "sprites": {
+      "head":{"sprite": "head", "costumes": [1], "scale": 0.3},
       "body":{"sprite": "body", "costumes": [1], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [2], "scale": 0.5}
+      "tail":{"sprite": "tail", "costumes": [2], "scale": 0.6}
     }},
-    "stats": {"hp": 110, "speed": 90, "damage": 130, "xp_drop": 170},
+    "stats": {"hp": 110, "speed": 100, "damage": 130, "xp_drop": 170},
     "movement": {"type": "chase"},
-    "abilities": [{"type": "dash", "interval_frames": 150, "boost": 4.0}]
+    "abilities": [{"type": "dash", "interval_frames": 120, "boost": 5.0}]
   },
   {
-    "id": "brute", "name": "Brute", "rarity": "Rare", "description": "Huge and regenerates health.",
+    "id": "brute", "name": "Brute", "rarity": "Rare", "description": "Heals over time, don't let them build up.",
     "look": {"set": "enemies", "color": [210, 110, 110], "sprites": {
-      "head":{"sprite": "head", "costumes": [1], "scale": 0.5},
-      "body":{"sprite": "body", "costumes": [0], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [0], "scale": 0.5}
+      "head":{"sprite": "head", "costumes": [1], "scale": 0.6},
+      "body":{"sprite": "body", "costumes": [0], "scale": 0.8},
+      "tail":{"sprite": "tail", "costumes": [0], "scale": 0.6}
     }},
     "stats": {"hp": 350, "speed": 70, "damage": 180, "xp_drop": 300},
     "movement": {"type": "chase"},
-    "abilities": [{"type": "regenerate", "percent_per_second": 4}]
+    "abilities": [{"type": "regenerate", "percent_per_second": 3}]
   },
   {
-    "id": "bomber", "name": "Bomber", "rarity": "Epic", "description": "Explodes when killed, hurting the player nearby.",
+    "id": "bomber", "name": "Bomber", "rarity": "Epic", "description": "Explodes when killed, stay away from crowds.",
     "look": {"set": "enemies", "color": [240, 210, 90], "sprites": {
-      "head":{"sprite": "head", "costumes": [2], "scale": 0.5},
-      "body":{"sprite": "body", "costumes": [2], "scale": 0.5},
-      "tail":{"sprite": "tail", "costumes": [1], "scale": 0.5}
+      "head":{"sprite": "head", "costumes": [2], "scale": 0.3},
+      "body":{"sprite": "body", "costumes": [2], "scale": 0.6},
+      "tail":{"sprite": "tail", "costumes": [1], "scale": 0.2}
     }},
     "stats": {"hp": 200, "speed": 105, "damage": 100, "xp_drop": 450},
-    "movement": {"type": "zigzag", "amplitude_degrees": 30, "period_frames": 50},
-    "abilities": [{"type": "explode_on_death", "radius": 80, "damage_percent": 250}]
+    "movement": {"type": "zigzag", "amplitude_degrees": 40, "period_frames": 80},
+    "abilities": [{"type": "explode_on_death", "radius": 90, "damage_percent": 250}]
   },
   {
-    "id": "juggernaut", "name": "Juggernaut", "rarity": "Legendary", "description": "A massive regenerating titan that lunges.",
-    "look": {"set": "enemies", "color": [250, 190, 170], "sprites": {
-      "head":{"sprite": "head", "costumes": [3], "scale": 1.0},
-      "body":{"sprite": "body", "costumes": [0], "scale": 1.0},
+    "id": "titan", "name": "Titan", "rarity": "Legendary", "description": "Very mobile and strong, avoid direct confrontation.",
+    "look": {"set": "enemies", "color": [250, 110, 100], "sprites": {
+      "head":{"sprite": "head", "costumes": [3], "scale": 0.9},
+      "body":{"sprite": "body", "costumes": [0], "scale": 1.3},
       "tail":{"sprite": "tail", "costumes": [0], "scale": 1.0}
     }},
-    "stats": {"hp": 900, "speed": 80, "damage": 300, "xp_drop": 1000},
-    "movement": {"type": "chase"},
-    "abilities": [{"type": "regenerate", "percent_per_second": 2}, {"type": "dash", "interval_frames": 200, "boost": 3.0}]
+    "stats": {"hp": 900, "speed": 95, "damage": 300, "xp_drop": 1000},
+    "movement": {"type": "zigzag", "amplitude_degrees": 50, "period_frames": 100},
+    "abilities": [{"type": "regenerate", "percent_per_second": 3}, {"type": "dash", "interval_frames": 250, "boost": 5.5}]
   }
 ]

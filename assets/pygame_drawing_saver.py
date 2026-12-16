@@ -229,9 +229,10 @@ class Editor:
             self.dirty = True
         self.open_dialog("Delete costume?", [], delete, "Its shapes will be deleted.", confirm="Delete")
 
-    def edit_style(self, shape=None):
+    def edit_style(self, shape=None, shapes=None):
         color = self.color if shape is None else shape["color"]
         width = self.width if shape is None else shape["width"]
+        targets = [] if shape is None else (shapes if shapes is not None else [shape])
         def apply(values):
             try:
                 new_color = [int(value.strip()) for value in values[:3]]
@@ -242,16 +243,21 @@ class Editor:
             new_width = int(values[3])
             if not 0 <= new_width <= 2048:
                 raise ValueError("Thickness must be between 0 and 2048.")
-            if new_width == 0 and (shape["type"] == "line" if shape is not None else self.tool == "line"):
+            if new_width == 0 and (any(item["type"] == "line" for item in targets)
+                                   if shape is not None else self.tool == "line"):
                 raise ValueError("Line thickness must be at least 1.")
             if shape is None:
                 self.color, self.width = new_color, new_width
             else:
-                shape["color"], shape["width"] = new_color, new_width
+                for item in targets:
+                    item["color"], item["width"] = new_color[:], new_width
                 self.dirty = True
-        self.open_dialog("Drawing style" if shape is None else "Edit shape",
+        title = "Drawing style" if shape is None else ("Edit shapes" if len(targets) > 1 else "Edit shape")
+        hint = ("Applies all fields to selection; 0 fills, lines require at least 1."
+                if len(targets) > 1 else "Thickness 0 fills shapes; lines require at least 1.")
+        self.open_dialog(title,
                          list(zip(("Red", "Green", "Blue"), color)) + [("Thickness", width)],
-                         apply, "Thickness 0 fills shapes; lines require at least 1.")
+                         apply, hint)
         self.dialog["color_sliders"] = True
         self.dialog["slider_drag"] = None
 
@@ -340,7 +346,7 @@ class Editor:
 
     def open_menu(self, pos, shape):
         group = self.multi if any(shape is s for s in self.multi) else [shape]
-        items = [("Edit", lambda: self.edit_style(shape)),
+        items = [("Edit", lambda: self.edit_style(shape, group)),
                  ("Delete", lambda: self.delete_shapes(group)),
                  ("Bring to top", lambda: self.reorder_shapes(group, "top")),
                  ("Move up", lambda: self.reorder_shapes(group, "up")),
@@ -756,10 +762,10 @@ class Editor:
         self.button((670, 66, 70, 28), "Line", lambda: self.select_tool("line"), self.tool == "line")
         self.button((745, 66, 70, 28), "Style", self.edit_style)
         self.draw_text(f"RGB {','.join(map(str, self.color))}  thickness {self.width}", (820, 72), small=True)
-        self.draw_text("Select: drag empty space to box-select, drag shape to move, Del deletes. Wheel zooms, Shift+drag pans.",
+        self.draw_text("Select: Shift+click toggles, drag empty space to box-select, drag shape to move, Del deletes.",
                        (300, 106), small=True)
         self.draw_canvas()
-        self.draw_text("Right-click a handle for coordinates, or a shape for style/layering.",
+        self.draw_text("Right-click shape: style/layer; handle: coordinates. Wheel zooms; Shift+drag pans.",
                        (300, 685), small=True)
         self.draw_text(self.message[:125], (10, 704), small=True)
         if self.menu:
@@ -827,13 +833,25 @@ class Editor:
             return
         if self.pan_drag is not None:
             if event.type == pygame.MOUSEMOTION:
-                start, center = self.pan_drag
-                scale = self.canvas_rect.width / self.sprite["size"][0]
-                self.view_center = [center[0] - (event.pos[0] - start[0]) / scale,
-                                    center[1] - (event.pos[1] - start[1]) / scale]
-                self.update_view()
+                start, center, shape, moved = self.pan_drag
+                if moved or pygame.Vector2(event.pos).distance_to(start) >= 4:
+                    self.pan_drag = (start, center, shape, True)
+                    scale = self.canvas_rect.width / self.sprite["size"][0]
+                    self.view_center = [center[0] - (event.pos[0] - start[0]) / scale,
+                                        center[1] - (event.pos[1] - start[1]) / scale]
+                    self.update_view()
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                start, center, shape, moved = self.pan_drag
                 self.pan_drag = None
+                if not moved and shape is not None:
+                    group = self.selection_shapes()
+                    if any(shape is item for item in group):
+                        group = [item for item in group if item is not shape]
+                    else:
+                        group.append(shape)
+                    self.selected_shape = group[0] if len(group) == 1 else None
+                    self.multi = group if len(group) > 1 else []
+                    self.message = f"Selected {len(group)} shape(s)."
             return
         if (self.handle_drag is not None or self.marquee is not None) and not (
                 event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP) or
@@ -878,7 +896,9 @@ class Editor:
                         action()
                         return
                 if self.sprite and CANVAS.collidepoint(event.pos) and pygame.key.get_mods() & pygame.KMOD_SHIFT:
-                    self.pan_drag = (event.pos, list(self.view_center))
+                    point = self.canvas_point(event.pos)
+                    shape = self.shape_at(point) if self.tool == "select" and point is not None else None
+                    self.pan_drag = (event.pos, list(self.view_center), shape, False)
                     return
                 if self.tool == "select":
                     selected_handle = self.handle_at(event.pos)

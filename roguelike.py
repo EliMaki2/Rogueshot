@@ -124,6 +124,7 @@ class Player:
         self.speed = 4.0
         self.damage = 10
         self.fire_delay = 24  # frames between shots
+        self.reload_speed = 100
         self.projectile_speed = 10
         self.projectile_life = 60
         self.pierce = 0
@@ -243,6 +244,14 @@ RARITIES = [
 
 RARITY_INDEX = {rarity[0]: index for index, rarity in enumerate(RARITIES)}
 
+WEAPON_RARITIES = (
+    "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythical", "Arcane",
+)
+WEAPON_RARITY_INDEX = {rarity: index for index, rarity in enumerate(WEAPON_RARITIES)}
+WEAPON_RARITY_COLORS = [rarity[1] for rarity in RARITIES] + [(255, 100, 255), (255, 218, 111)]
+WEAPON_FIRST_RARITY_UPGRADES = 3
+WEAPON_RARITY_UPGRADE_INCREMENT = 2
+
 
 def load_weapon_data():
     with (DATA_DIR / "weapons.json").open(encoding="utf-8") as file:
@@ -350,25 +359,52 @@ class Weapon:
     def __init__(self, definition):
         # own copy of the stats so weapon upgrades never touch the shared data
         self.definition = {**definition, "stats": dict(definition["stats"])}
+        self.definition["rarity"] = WEAPON_RARITIES[0]
+        self.definition["stats"].setdefault("multishot", 0)
+        self.base_magazine_size = self.definition["stats"]["magazine_size"]
+        self.upgrade_count = 0
         self.cooldown = 0.0
         self.cooldown_total = 1.0
         self.pending_shots = []
         self.ammo = self.definition["stats"]["magazine_size"]
         self.reload_elapsed = None
 
-    @property
-    def ammo_progress(self):
+    def record_upgrade(self):
+        tier = WEAPON_RARITY_INDEX[self.definition["rarity"]] + 1
+        if tier >= len(WEAPON_RARITIES):
+            raise ValueError("An Arcane weapon cannot receive weapon upgrades")
+        self.upgrade_count += 1
+        threshold = tier * (2 * WEAPON_FIRST_RARITY_UPGRADES +
+                            (tier - 1) * WEAPON_RARITY_UPGRADE_INCREMENT) // 2
+        if self.upgrade_count < threshold:
+            return
+        stats = self.definition["stats"]
+        stats["damage"] *= 1.5
+        stats["cooldown"] /= 1.5
+        stats["reload_speed"] /= 1.5
+        old_base = math.floor(self.base_magazine_size * 1.5 ** (tier - 1) + 0.5)
+        new_base = math.floor(self.base_magazine_size * 1.5 ** tier + 0.5)
+        stats["magazine_size"] += new_base - old_base
+        self.definition["rarity"] = WEAPON_RARITIES[tier]
+        if tier == len(WEAPON_RARITIES) - 1:
+            for stat in ("damage", "magazine_size", "projectile_speed", "projectile_life", "multishot"):
+                stats[stat] *= 2
+            stats["cooldown"] /= 2
+            stats["reload_speed"] /= 2
+
+    def ammo_progress(self, reload_speed):
         stats = self.definition["stats"]
         if self.reload_elapsed is None:
             return self.ammo / stats["magazine_size"]
-        return min(1, max(0, self.reload_elapsed - RELOAD_DELAY_FRAMES) / (stats["reload_speed"] * FPS))
+        return min(1, max(0, self.reload_elapsed - RELOAD_DELAY_FRAMES) * reload_speed
+                   / (100 * stats["reload_speed"] * FPS))
 
 
 class WeaponChoice:
     def __init__(self, definition, icons):
         self.definition = definition
         self.name = definition["name"]
-        self.desc = definition["description"]
+        self.desc = definition["description"] + " Starts at Common."
         self.rarity = definition["rarity"]
         self.color = RARITIES[RARITY_INDEX[self.rarity]][1]
         self.icon = icons[definition["icon"]]
@@ -564,12 +600,28 @@ def weapon_upgrades(weapon_definitions):
         weapon_id = weapon["id"]
 
         def held(game, weapon_id=weapon_id):
-            return [w for w in game.player.weapons if w.definition["id"] == weapon_id]
+            return [w for w in game.player.weapons if w.definition["id"] == weapon_id
+                    and w.definition["rarity"] != WEAPON_RARITIES[-1]]
 
-        upgrades += [_build(spec, lambda game, held=held: [w.definition["stats"] for w in held(game)],
-                            lambda game, held=held: bool(held(game)))
+        upgrades += [WeaponUpgrade(spec, held)
                      for spec in UPGRADE_DATA["weapon"].get(weapon_id, [])]
     return upgrades
+
+
+class WeaponUpgrade(Upgrade):
+    def __init__(self, spec, held):
+        self.held = held
+        super().__init__(spec["name"], spec["desc"], spec["min_tier"], spec["effects"],
+                         lambda game: [weapon.definition["stats"] for weapon in held(game)],
+                         lambda game: bool(held(game)))
+
+    def apply(self, game, offset):
+        weapons = self.held(game)
+        if not weapons:
+            raise ValueError(f"{self.name}: weapon is not equipped or is already Arcane")
+        super().apply(game, offset)
+        for weapon in weapons:
+            weapon.record_upgrade()
 
 
 def ability_upgrades(ability_definitions):
@@ -610,6 +662,9 @@ class GameWindow(Window):
         self.weapon_definitions, self.projectile_definitions = load_weapon_data()
         self.weapon_icons = {weapon["icon"]: create_sprite("weapons", weapon["icon"], 0, 0)
                              for weapon in self.weapon_definitions}
+        for icon, sprite in self.weapon_icons.items():
+            if len(sprite.costumes) != len(WEAPON_RARITIES):
+                raise ValueError(f"{icon}: expected {len(WEAPON_RARITIES)} weapon rarity costumes")
         self.projectile_sprites = {key: create_sprite("projectiles", definition["sprite"], 0, 0)
                                    for key, definition in self.projectile_definitions.items()}
         self.cooldown_sprite = create_sprite("weapons", "weapon_cooldown", 0, 0)
@@ -728,7 +783,7 @@ class GameWindow(Window):
         for weapon in player.weapons:
             if weapon.reload_elapsed is not None:
                 weapon.reload_elapsed += 1
-                if weapon.ammo_progress >= 1:
+                if weapon.ammo_progress(player.reload_speed) >= 1:
                     weapon.ammo = weapon.definition["stats"]["magazine_size"]
                     weapon.reload_elapsed = None
                     weapon.cooldown = 0
@@ -788,7 +843,7 @@ class GameWindow(Window):
         player = self.player
         base = math.atan2(direction.y, direction.x)
         stats = weapon.definition["stats"]
-        count = shot["count"] + player.shots - 1
+        count = shot["count"] + player.shots - 1 + stats["multishot"]
         spread = math.radians(shot["spread_degrees"])
         for i in range(count):
             angle = base + (i - (count - 1) / 2) * spread
@@ -1454,13 +1509,15 @@ class GameWindow(Window):
                 self.cooldown_sprite.change_costume(0)
             draw_static_sprite(self.cooldown_sprite, surface)
             if index < len(player.weapons):
-                icon = self.weapon_icons[player.weapons[index].definition["icon"]]
+                icon = self.weapon_icons[weapon.definition["icon"]]
+                icon.change_costume(WEAPON_RARITY_INDEX[weapon.definition["rarity"]])
                 icon.x, icon.y = x, y
                 icon.scale_x = icon.scale_y = scale
                 draw_static_sprite(icon, surface)
                 self.ammo_sprite.x, self.ammo_sprite.y = x, y - 20 * scale
                 self.ammo_sprite.scale_x = self.ammo_sprite.scale_y = scale
-                self.ammo_sprite.change_costume(round(weapon.ammo_progress * (len(self.ammo_sprite.costumes) - 1)))
+                self.ammo_sprite.change_costume(round(weapon.ammo_progress(player.reload_speed)
+                                                     * (len(self.ammo_sprite.costumes) - 1)))
                 draw_static_sprite(self.ammo_sprite, surface)
         self.draw_ability_hud(surface)
 
@@ -1524,13 +1581,13 @@ class GameWindow(Window):
                 f"Damage per projectile: {player.damage * stats['damage'] / 100:g}",
                 f"Cooldown: {max(1, player.fire_delay * stats['cooldown'] / 100) / FPS:g} s",
                 f"Magazine size: {stats['magazine_size']}",
-                f"Reload time: {stats['reload_speed']:g} s",
+                f"Reload time: {stats['reload_speed'] * 100 / player.reload_speed:g} s",
                 f"Projectile speed: {player.projectile_speed * stats['projectile_speed'] / 100:g} / frame",
                 f"Projectile life: {player.projectile_life * stats['projectile_life'] / 100 / FPS:g} s",
             ]
             for number, shot in enumerate(definition["projectiles"], 1):
                 projectile = self.projectile_definitions[shot["type"]]
-                lines.append(f"Group {number}: {shot['count'] + player.shots - 1} {shot['type']}, "
+                lines.append(f"Group {number}: {shot['count'] + player.shots - 1 + stats['multishot']} {shot['type']}, "
                              f"{shot['movement']}, spread {shot['spread_degrees']} deg")
                 lines.append(f"Pierce: {player.pierce + projectile['pierce']}, radius: {projectile['radius']}")
                 if projectile["knockback"]:
@@ -1657,7 +1714,8 @@ class GameWindow(Window):
             surface.fill((70, 85, 100) if index == self.pause_selected else (50, 54, 65), rect)
             if self.pause_focus == ("items", index):
                 pygame.draw.rect(surface, (255, 255, 255), rect, 2)
-            color = RARITIES[RARITY_INDEX[definition["rarity"]]][1]
+            color = (WEAPON_RARITY_COLORS[WEAPON_RARITY_INDEX[definition["rarity"]]]
+                     if self.stats_tab == "Weapons" else RARITIES[RARITY_INDEX[definition["rarity"]]][1])
             heading = f'{definition["name"]} - {definition["rarity"]}'
             visible_rect = rect.clip(content)
             if visible_rect.height:
@@ -1672,7 +1730,10 @@ class GameWindow(Window):
                 image = self.enemy_previews[definition["id"]]
             else:
                 icons = self.weapon_icons if self.stats_tab == "Weapons" else self.ability_icons
-                image = transformed_static_image(icons[definition["icon"]].image, (48, 48), 0)
+                sprite = icons[definition["icon"]]
+                image = (sprite.costumes[WEAPON_RARITY_INDEX[definition["rarity"]]]
+                         if self.stats_tab == "Weapons" else sprite.image)
+                image = transformed_static_image(image, (48, 48), 0)
             surface.blit(image, image.get_rect(center=(rect.right - 50, rect.centery)))
             y += height + 8
         surface.set_clip(previous_clip)
@@ -1686,7 +1747,8 @@ class GameWindow(Window):
                              (detail.x + 12, detail.y + 12 + index * 22))
         else:
             definition = definitions[self.pause_selected]
-            color = RARITIES[RARITY_INDEX[definition["rarity"]]][1]
+            color = (WEAPON_RARITY_COLORS[WEAPON_RARITY_INDEX[definition["rarity"]]]
+                     if self.stats_tab == "Weapons" else RARITIES[RARITY_INDEX[definition["rarity"]]][1])
             surface.blit(self.font.render(definition["name"], True, color), (detail.x + 12, detail.y + 12))
             stats_rect = pygame.Rect(detail.x + 12, detail.y + 42, detail.width - 24, detail.height - 54)
             lines = []
@@ -1797,12 +1859,15 @@ class GameWindow(Window):
                         line_label = self.font.render(line, True, (200, 200, 210))
                         surface.blit(line_label, line_label.get_rect(center=(rect.centerx, rect.y + offset + 55 + n * 22)))
                     if isinstance(item, (WeaponChoice, AbilityChoice)):
+                        if isinstance(item, WeaponChoice):
+                            item.icon.change_costume(0)
                         item.icon.x, item.icon.y = rect.right - 28, rect.y + 28
                         item.icon.scale_x = item.icon.scale_y = 1
                         draw_static_sprite(item.icon, surface)
                 surface.fill((100, 105, 120), (rect.x + 15, rect.y + 165, card_w - 30, 2))
                 continue
             if isinstance(choice, WeaponChoice):
+                choice.icon.change_costume(0)
                 choice.icon.x, choice.icon.y = rect.right - 28, rect.y + 28
                 choice.icon.scale_x = choice.icon.scale_y = 1
                 draw_static_sprite(choice.icon, surface)

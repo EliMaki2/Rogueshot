@@ -1,43 +1,48 @@
 {
   "player": [
-    {"name": "Strength Up", "desc": "Makes all attacks do more damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.25, 1.5, 1.75, 2.0], "operator": "mult"}]},
-    {"name": "Attack Rate Up", "desc": "All weapons attack faster", "min_tier": "Common", "effects": [{"stat": "fire_delay", "value": [1.1, 1.25, 1.33, 1.45, 1.7], "operator": "divide"}]},
-    {"name": "Speed Up", "desc": "Increases player movement speed", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1, 2, 4, 5, 8], "operator": "add"}]},
-    {"name": "Vitality Up", "desc": "Increases and restores health", "min_tier": "Common", "effects": [{"stat": "max_hp", "value": [18, 25, 35, 45, 50], "operator": "add"}, {"stat": "hp", "value": [18, 25, 35, 45, 50], "operator": "add", "max": "max_hp"}]},
-    {"name": "Magnet Range Up", "desc": "Makes player pickup range larger", "min_tier": "Common", "effects": [{"stat": "pickup_range", "value": [1.25, 1.5, 1.75, 2.0, 2.5], "operator": "mult"}]},
-    {"name": "Regeneration Up", "desc": "Improves natural health regneration", "min_tier": "Uncommon", "effects": [{"stat": "regen", "value": [1.0, 1.4, 1.8, 2.0], "operator": "add"}]},
-    {"name": "Instant Healing", "desc": "Restores a percentage of health instantly", "min_tier": "Common", "effects": [{"stat": "hp", "value": [35, 50, 70, 90, 100], "operator": "add", "of": "max_hp", "max": "max_hp"}]},
-    {"name": "Luck Up", "desc": "Makes rarer upgrades more frequent", "min_tier": "Uncommon", "effects": [{"stat": "luck", "value": [0.3, 0.4, 0.5, 0.6], "operator": "add"}]}
+    {"name": "Strength Up", "desc": "Makes all attacks do {value}% more damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.25, 1.5, 1.75, 2.0], "operator": "mult"}]},
+    {"name": "Attack Rate Up", "desc": "All weapons attack {value}% faster", "min_tier": "Common", "effects": [{"stat": "fire_delay", "value": [1.1, 1.25, 1.33, 1.45, 1.7], "operator": "divide"}]},
+    {"name": "Reload Speed Up", "desc": "All weapons reload {value}% faster", "min_tier": "Uncommon", "effects": [{"stat": "reload_speed", "value": [1.05, 1.1, 1.15, 1.2], "operator": "mult"}]},
+    {"name": "Speed Up", "desc": "Increases player movement speed by {value}", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1, 2, 4, 5, 8], "operator": "add"}]},
+    {"name": "Vitality Up", "desc": "Increases and restores {value} health", "min_tier": "Common", "effects": [{"stat": "max_hp", "value": [18, 25, 35, 45, 50], "operator": "add"}, {"stat": "hp", "value": [18, 25, 35, 45, 50], "operator": "add", "max": "max_hp"}]},
+    {"name": "Magnet Range Up", "desc": "Makes player pickup range {value}% larger", "min_tier": "Common", "effects": [{"stat": "pickup_range", "value": [1.25, 1.5, 1.75, 2.0, 2.5], "operator": "mult"}]},
+    {"name": "Regeneration Up", "desc": "Improves natural health regneration by {value}", "min_tier": "Uncommon", "effects": [{"stat": "regen", "value": [1.0, 1.4, 1.8, 2.0], "operator": "add"}]},
+    {"name": "Instant Healing", "desc": "Restores {value}% of health instantly", "min_tier": "Common", "effects": [{"stat": "hp", "value": [35, 50, 70, 90, 100], "operator": "add", "of": "max_hp", "max": "max_hp"}]},
+    {"name": "Luck Up", "desc": "Makes rarer upgrades appear {value} more frequently", "min_tier": "Uncommon", "effects": [{"stat": "luck", "value": [0.3, 0.4, 0.5, 0.6], "operator": "add"}]}
   ],
   "enemy": [
-    {"name": "Health Up", "desc": "Enemies take more hits to kill", "min_tier": "Common", "effects": [{"stat": "hp", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "mult"}]},
-    {"name": "Speed Up", "desc": "Enemies move faster", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1.05, 1.1, 1.15, 1.2, 1.25], "operator": "mult"}]},
-    {"name": "Damage Up", "desc": "Enemies deal more damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.15, 1.2, 1.25, 1.3, 1.45], "operator": "mult"}]},
-    {"name": "Spawn Rate Up", "desc": "Enemies spawn more often", "min_tier": "Uncommon", "effects": [{"stat": "spawn", "value": [1.1, 1.2, 1.3, 1.4], "operator": "mult"}]},
-    {"name": "Lucky Armor", "desc": "Enemies drop slightly more EXP but become much tougher", "min_tier": "Uncommon", "effects": [{"stat": "xp_drop", "value": [1.1, 1.2, 1.3, 1.4], "operator": "mult"}, {"stat": "hp", "value": [1.2, 1.4, 1.6, 1.8], "operator": "mult"}]}
+    {"name": "Health Up", "desc": "Enemies have {value}% more health", "min_tier": "Common", "effects": [{"stat": "hp", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "mult"}]},
+    {"name": "Speed Up", "desc": "Enemies move {value}% faster", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1.05, 1.1, 1.15, 1.2, 1.25], "operator": "mult"}]},
+    {"name": "Damage Up", "desc": "Enemies deal {value}% more damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.15, 1.2, 1.25, 1.3, 1.45], "operator": "mult"}]},
+    {"name": "Spawn Rate Up", "desc": "Enemies spawn {value}% more", "min_tier": "Uncommon", "effects": [{"stat": "spawn", "value": [1.1, 1.2, 1.3, 1.4], "operator": "mult"}]}
   ],
   "weapon": {
     "pistol": [
-      {"name": "Pistol: Hollow Bullets", "desc": "Upgrades Pistol damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.2, 1.25, 1.3, 1.5], "operator": "mult"}]},
-      {"name": "Pistol: Quick Trigger", "desc": "Upgrades Pistol fire rate", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.25, 1.3], "operator": "divide"}]},
-      {"name": "Pistol: Extra Mag", "desc": "Increases Pistol magazine size", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [3, 5, 8, 13, 21], "operator": "add"}]},
-      {"name": "Pistol: Tweaked Loader", "desc": "Decreases Pistol reload time", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
-      {"name": "Pistol: Extra Barrel", "desc": "Increases Pistol multishot", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 3], "operator": "add"}]}
+      {"name": "Pistol: Hollow Bullets", "desc": "Upgrades Pistol damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.2, 1.25, 1.3, 1.5], "operator": "mult"}]},
+      {"name": "Pistol: Quick Trigger", "desc": "Upgrades Pistol fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.25, 1.3], "operator": "divide"}]},
+      {"name": "Pistol: Extra Mag", "desc": "Increases Pistol magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [3, 5, 8, 13, 21], "operator": "add"}]},
+      {"name": "Pistol: Tweaked Loader", "desc": "Decreases Pistol reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
+      {"name": "Pistol: Extra Barrel", "desc": "Increases Pistol multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 3], "operator": "add"}]}
     ],
     "shotgun": [
-      {"name": "Shotgun: Heavy Shells", "desc": "Upgrades Shotgun damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.2, 1.25, 1.3], "operator": "mult"}]},
-      {"name": "Shotgun: Pump Action", "desc": "Upgrades Shotgun fire rate", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.2, 1.25], "operator": "divide"}]},
-      {"name": "Shotgun: Extra Shells", "desc": "Increases Shotgun magazine size", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 4, 6, 8], "operator": "add"}]}
+      {"name": "Shotgun: Heavy Shells", "desc": "Upgrades Shotgun damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.2, 1.25, 1.3], "operator": "mult"}]},
+      {"name": "Shotgun: Compressed Springs", "desc": "Upgrades Shotgun fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.2, 1.25], "operator": "divide"}]},
+      {"name": "Shotgun: Extra Shells", "desc": "Increases Shotgun magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 4, 6, 8], "operator": "add"}]},
+      {"name": "Shotgun: Pump Action", "desc": "Decreases Shotgun reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
+      {"name": "Shotgun: Birdshot", "desc": "Increases Shotgun multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [2, 5, 8], "operator": "add"}]}
     ],
     "sniper": [
-      {"name": "Sniper: Armor Piercing", "desc": "{Adv} increases Sniper damage (+{value}%)", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.08, 1.12, 1.18, 1.25, 1.35], "operator": "mult"}]},
-      {"name": "Sniper: Bolt Action", "desc": "{Adv} increases Sniper fire rate (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.12, 1.18, 1.26, 1.35], "operator": "divide"}]},
-      {"name": "Sniper: Scope", "desc": "{Adv} increases Sniper range (+{value}%)", "min_tier": "Common", "effects": [{"stat": "projectile_life", "value": [1.08, 1.12, 1.18, 1.25, 1.35], "operator": "mult"}]}
+      {"name": "Sniper: Armor Piercing", "desc": "Upgrades Sniper damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.2, 1.3, 1.35, 1.4, 1.5], "operator": "mult"}]},
+      {"name": "Sniper: Bolt Action", "desc": "Upgrades Sniper fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.05, 1.1, 1.15, 1.2], "operator": "divide"}]},
+      {"name": "Sniper: Big Mag", "desc": "Increases Sniper magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
+      {"name": "Sniper: Quick Scope", "desc": "Decreases Sniper reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.05, 1.1, 1.15, 1.25, 1.3], "operator": "divide"}]}
     ],
     "missile": [
-      {"name": "Missile: Bigger Warhead", "desc": "{Adv} increases Missile damage (+{value}%)", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
-      {"name": "Missile: Fast Reload", "desc": "{Adv} increases Missile fire rate (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
-      {"name": "Missile: Booster", "desc": "{Adv} increases Missile speed (+{value}%)", "min_tier": "Common", "effects": [{"stat": "projectile_speed", "value": [1.12, 1.18, 1.26, 1.35, 1.45], "operator": "mult"}]}
+      {"name": "Missile: Bigger Warhead", "desc": "Upgrades Missile damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
+      {"name": "Missile: Primed Launcher", "desc": "Upgrades Missile fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Missile: Small Shells", "desc": "Increases Missile magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
+      {"name": "Missile: Reload Tunnel", "desc": "Decreases Missile reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
+      {"name": "Missile: Launcher Battery", "desc": "Increases Missile multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 4], "operator": "add"}]}
     ],
     "grenade": [
       {"name": "Grenade: Extra Powder", "desc": "{Adv} increases Grenade damage (+{value}%)", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
