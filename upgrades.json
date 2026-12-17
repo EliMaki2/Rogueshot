@@ -26,7 +26,7 @@
     ],
     "shotgun": [
       {"name": "Shotgun: Heavy Shells", "desc": "Upgrades Shotgun damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.2, 1.25, 1.3], "operator": "mult"}]},
-      {"name": "Shotgun: Compressed Springs", "desc": "Upgrades Shotgun fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.2, 1.25], "operator": "divide"}]},
+      {"name": "Shotgun: Fast Springs", "desc": "Upgrades Shotgun fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.2, 1.25], "operator": "divide"}]},
       {"name": "Shotgun: Extra Shells", "desc": "Increases Shotgun magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 4, 6, 8], "operator": "add"}]},
       {"name": "Shotgun: Pump Action", "desc": "Decreases Shotgun reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
       {"name": "Shotgun: Birdshot", "desc": "Increases Shotgun multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [2, 5, 8], "operator": "add"}]}
@@ -45,48 +45,59 @@
       {"name": "Missile: Launcher Battery", "desc": "Increases Missile multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 4], "operator": "add"}]}
     ],
     "grenade": [
-      {"name": "Grenade: Extra Powder", "desc": "{Adv} increases Grenade damage (+{value}%)", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
-      {"name": "Grenade: Bandolier", "desc": "{Adv} increases Grenade fire rate (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
-      {"name": "Grenade: Strong Arm", "desc": "{Adv} increases Grenade throw distance (+{value}%)", "min_tier": "Common", "effects": [{"stat": "projectile_life", "value": [1.15, 1.22, 1.32, 1.45, 1.6], "operator": "mult"}]}
+      {"name": "Grenade: Extra Powder", "desc": "Increases Grenade damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
+      {"name": "Grenade: Fast Pin", "desc": "Increases Grenade fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Grenade: Extra Pouch", "desc": "Increases Grenade magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
+      {"name": "Grenade: Powder Funnel", "desc": "Decreases Grenade reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
+      {"name": "Grenade: Strong Arm", "desc": "Increases Grenade throw distance by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "projectile_life", "value": [1.15, 1.22, 1.32, 1.45], "operator": "mult"}]},
+      {"name": "Grenade: Shrapnel Blast", "desc": "Increases Grenade explosion radius by {value}%", "min_tier": "Rare", "effects": [{"stat": "explosion_radius", "value": [1.1, 1.2, 1.3], "operator": "mult"}]}
     ],
     "taser": [
-      {"name": "Taser: High Voltage", "desc": "{Adv} increases Taser damage (+{value}%)", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
-      {"name": "Taser: Fast Charge", "desc": "{Adv} increases Taser fire rate (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
-      {"name": "Taser: Long Wires", "desc": "{Adv} increases Taser range (+{value}%)", "min_tier": "Common", "effects": [{"stat": "projectile_life", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]}
+      {"name": "Taser: High Voltage", "desc": "Increases Taser damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
+      {"name": "Taser: Fast Charge", "desc": "Increases Taser fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Taser: Long Wires", "desc": "Increases Taser range by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "projectile_life", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
+      {"name": "Taser: Wire Battery", "desc": "Increases Taser magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
+      {"name": "Taser: Pocket Generator", "desc": "Decreases Taser reload time by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "reload_speed", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Taser: Twin Wires", "desc": "Increases Taser multishot by {value}", "min_tier": "Epic", "effects": [{"stat": "multishot", "value": [2, 4], "operator": "add"}]}
     ],
     "repulsor": [
-      {"name": "Repulsor: Overcharge", "desc": "{Adv} increases Repulsor damage (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
-      {"name": "Repulsor: Rapid Pulse", "desc": "{Adv} increases Repulsor fire rate (+{value}%)", "min_tier": "Rare", "effects": [{"stat": "cooldown", "value": [1.12, 1.18, 1.26], "operator": "divide"}]},
-      {"name": "Repulsor: Wide Field", "desc": "{Adv} increases Repulsor range (+{value}%)", "min_tier": "Common", "effects": [{"stat": "projectile_life", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]}
+      {"name": "Repulsor: Overcharge", "desc": "Increases Repulsor damage by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
+      {"name": "Repulsor: Rapid Pulse", "desc": "Increases Repulsor fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.12, 1.18, 1.26, 1.34], "operator": "divide"}]},
+      {"name": "Repulsor: Wide Field", "desc": "Increases Repulsor projectile size by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "projectile_size", "value": [1.05, 1.1, 1.15, 1.2], "operator": "mult"}]},
+      {"name": "Repulsor: Battery Boost", "desc": "Increases Repulsor magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
+      {"name": "Repulsor: Charged Core", "desc": "Decreases Repulsor reload time by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "reload_speed", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Repulsor: Field Stabeliser", "desc": "Increases Repulsor multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 3], "operator": "mult"}]}
     ],
     "lance": [
-      {"name": "Lance: Keen Edge", "desc": "{Adv} increases Lance damage (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
-      {"name": "Lance: Swift Thrust", "desc": "{Adv} increases Lance fire rate (+{value}%)", "min_tier": "Rare", "effects": [{"stat": "cooldown", "value": [1.12, 1.18, 1.26], "operator": "divide"}]},
-      {"name": "Lance: Reach", "desc": "{Adv} increases Lance range (+{value}%)", "min_tier": "Common", "effects": [{"stat": "projectile_life", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]}
+      {"name": "Lance: Strike Force", "desc": "Increases Lance damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.45], "operator": "mult"}]},
+      {"name": "Lance: Rapid Fire", "desc": "Increases Lance fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.12, 1.18, 1.26, 1.34], "operator": "divide"}]},
+      {"name": "Lance: Mag Extension", "desc": "Increases Lance magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
+      {"name": "Lance: Quick Reload", "desc": "Decreases Lance reload time by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "reload_speed", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Lance: Round Splitter", "desc": "Increases Lance multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 3], "operator": "add"}]}
     ]
   },
   "ability": {
     "dash": [
-      {"name": "Dash: Burst", "desc": "{Adv} increases Dash boost (+{value}%)", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
-      {"name": "Dash: Recharge", "desc": "{Adv} increases Dash recharge speed (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
+      {"name": "Dash: Burst", "desc": "Increases Dash boost by {value}%", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
+      {"name": "Dash: Recharge", "desc": "Increases Dash recharge speed by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
     ],
     "nova": [
-      {"name": "Nova: Wider Blast", "desc": "{Adv} increases Nova radius (+{value}%)", "min_tier": "Common", "effects": [{"stat": "radius", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
-      {"name": "Nova: Force", "desc": "{Adv} increases Nova damage (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "damage", "value": [1.15, 1.22, 1.32, 1.45], "operator": "mult"}]},
-      {"name": "Nova: Shockwave", "desc": "{Adv} increases Nova knockback (+{value}%)", "min_tier": "Common", "effects": [{"stat": "knockback", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
-      {"name": "Nova: Recharge", "desc": "{Adv} increases Nova recharge speed (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
+      {"name": "Nova: Wider Blast", "desc": "Increases Nova radius by {value}%", "min_tier": "Common", "effects": [{"stat": "radius", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
+      {"name": "Nova: Force", "desc": "Increases Nova damage by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "damage", "value": [1.15, 1.22, 1.32, 1.45], "operator": "mult"}]},
+      {"name": "Nova: Shockwave", "desc": "Increases Nova knockback by {value}%", "min_tier": "Common", "effects": [{"stat": "knockback", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
+      {"name": "Nova: Recharge", "desc": "Increases Nova recharge speed by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
     ],
     "magnet": [
-      {"name": "Magnet: Reach", "desc": "{Adv} increases Magnet range (+{value}%)", "min_tier": "Common", "effects": [{"stat": "radius", "value": [1.15, 1.25, 1.35, 1.5, 1.7], "operator": "mult"}]},
-      {"name": "Magnet: Recharge", "desc": "{Adv} increases Magnet recharge speed (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
+      {"name": "Magnet: Reach", "desc": "Increases Magnet range by {value}%", "min_tier": "Common", "effects": [{"stat": "radius", "value": [1.15, 1.25, 1.35, 1.5, 1.7], "operator": "mult"}]},
+      {"name": "Magnet: Recharge", "desc": "Increases Magnet recharge speed by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
     ],
     "shield": [
-      {"name": "Shield: Endurance", "desc": "{Adv} increases Shield duration (+{value}%)", "min_tier": "Common", "effects": [{"stat": "duration_frames", "value": [1.08, 1.12, 1.18, 1.25, 1.35], "operator": "mult"}]},
-      {"name": "Shield: Recharge", "desc": "{Adv} increases Shield recharge speed (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
+      {"name": "Shield: Endurance", "desc": "Increases Shield duration by {value}%", "min_tier": "Common", "effects": [{"stat": "duration_frames", "value": [1.08, 1.12, 1.18, 1.25, 1.35], "operator": "mult"}]},
+      {"name": "Shield: Recharge", "desc": "Increases Shield recharge speed by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
     ],
     "mend": [
-      {"name": "Mend: Potency", "desc": "{Adv} increases Mend healing (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "heal_percent", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
-      {"name": "Mend: Recharge", "desc": "{Adv} increases Mend recharge speed (+{value}%)", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
+      {"name": "Mend: Potency", "desc": "Increases Mend healing by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "heal_percent", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
+      {"name": "Mend: Recharge", "desc": "Increases Mend recharge speed by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown_frames", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]}
     ]
   }
 }

@@ -203,7 +203,7 @@ class Enemy:
 
 
 class Projectile:
-    def __init__(self, pos, direction, speed, damage, life, pierce, definition, movement):
+    def __init__(self, pos, direction, speed, damage, life, pierce, definition, movement, size):
         self.pos = pos
         self.vel = direction.multiply(speed)
         self.damage = damage
@@ -211,6 +211,8 @@ class Projectile:
         self.pierce = pierce + definition["pierce"]
         self.definition = definition
         self.movement = movement
+        self.size = size
+        self.radius = definition["radius"] * size
         self.hit = set()
         self.explode_frame = None  # frames since exploding; None while flying
 
@@ -288,6 +290,9 @@ def load_weapon_data():
         for stat in ("damage", "cooldown", "projectile_speed", "projectile_life"):
             if weapon["stats"][stat] <= 0:
                 raise ValueError(f"{weapon_id}: {stat} must be positive")
+        size = weapon["stats"]["projectile_size"]
+        if type(size) not in (int, float) or not math.isfinite(size) or size <= 0:
+            raise ValueError(f"{weapon_id}: projectile_size must be a positive number")
         magazine_size = weapon["stats"]["magazine_size"]
         reload_speed = weapon["stats"]["reload_speed"]
         if type(magazine_size) is not int or magazine_size < 1:
@@ -481,17 +486,6 @@ class AbilityChoice:
             raise ValueError(f"Cannot equip another {self.name}")
         player.abilities.append(Ability(self.definition))
 
-
-MAGNITUDE_WORDS = [
-    # per rarity: (adverb, adjective)
-    ("slightly", "small"),
-    ("moderately", "moderate"),
-    ("considerably", "considerable"),
-    ("greatly", "large"),
-    ("massively", "massive"),
-]
-
-
 OPERATORS = {"add": operator.add, "sub": operator.sub, "mult": operator.mul, "divide": operator.truediv}
 
 
@@ -530,7 +524,7 @@ class Upgrade:
         index = RARITY_INDEX[rarity]
         if index < self.min_index:
             raise ValueError(f"{self.name} cannot appear at {rarity}")
-        return Choice(self, rarity, RARITIES[index][1], index - self.min_index, MAGNITUDE_WORDS[index])
+        return Choice(self, rarity, RARITIES[index][1], index - self.min_index)
 
     def display_value(self, offset):
         """First effect's value for card text; mult and divide show as a percent change."""
@@ -570,11 +564,9 @@ def roll_rarity(luck=0.0):
 
 
 class Choice:
-    def __init__(self, upgrade, rarity, color, offset, words):
-        adverb, adjective = words
+    def __init__(self, upgrade, rarity, color, offset):
         self.name = upgrade.name
-        self.desc = upgrade.desc.format(adv=adverb, Adv=adverb.capitalize(), adj=adjective,
-                                        value=upgrade.display_value(offset))
+        self.desc = upgrade.desc.format(value=upgrade.display_value(offset))
         self.rarity = rarity
         self.color = color
         self.offset = offset
@@ -885,7 +877,7 @@ class GameWindow(Window):
                 player.projectile_speed * stats["projectile_speed"] / 100,
                 player.damage * stats["damage"] / 100,
                 player.projectile_life * stats["projectile_life"] / 100,
-                player.pierce, self.projectile_definitions[shot["type"]], shot))
+                player.pierce, self.projectile_definitions[shot["type"]], shot, stats["projectile_size"]))
 
     def spawn_enemies(self):
         self.spawn_timer -= 1
@@ -1022,7 +1014,7 @@ class GameWindow(Window):
             for enemy in self.enemies:
                 if enemy.hp <= 0 or id(enemy) in proj.hit:
                     continue
-                hit = enemy.projectile_hit(previous_pos, proj.pos, proj.definition["radius"])
+                hit = enemy.projectile_hit(previous_pos, proj.pos, proj.radius)
                 if hit is not None:
                     collisions.append((hit[0], hit[1], enemy, hit[2]))
             for _, _, enemy, part in sorted(collisions, key=lambda collision: (collision[0], collision[1])):
@@ -1499,6 +1491,7 @@ class GameWindow(Window):
                 continue
             sprite = self.projectile_sprites[proj.movement["type"]]
             sprite.x, sprite.y = self.to_screen(proj.pos)
+            sprite.scale_x = sprite.scale_y = proj.size
             draw_static_sprite(sprite, surface)
 
         player.sprite.x, player.sprite.y = self.width / 2, self.height / 2
@@ -1642,7 +1635,8 @@ class GameWindow(Window):
                 projectile = self.projectile_definitions[shot["type"]]
                 lines.append(f"Group {number}: {shot['count'] + player.shots - 1 + stats['multishot']} {shot['type']}, "
                              f"{shot['movement']}, spread {shot['spread_degrees']} deg")
-                lines.append(f"Pierce: {player.pierce + projectile['pierce']}, radius: {projectile['radius']}")
+                lines.append(f"Pierce: {player.pierce + projectile['pierce']}, "
+                             f"radius: {projectile['radius'] * stats['projectile_size']:g}")
                 if projectile["knockback"]:
                     lines.append(f"Knockback: {projectile['knockback']:g}")
                 if projectile["splash_radius"]:
