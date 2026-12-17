@@ -2,7 +2,9 @@ import math
 import random
 import json
 import operator
+from collections import deque
 from functools import lru_cache
+from itertools import chain
 from pathlib import Path
 
 import pygame
@@ -25,6 +27,7 @@ BURST_BOOST = 1.5  # extra acceleration multiplier when starting to move
 BURST_FRAMES = 12  # how quickly the burst fades while moving
 MAX_WEAPONS = 6
 MAX_ABILITIES = 3
+MAX_PARTICLES = 3000
 DEFAULT_BINDINGS = (
     ("move_up", "Move up", pygame.K_w),
     ("move_down", "Move down", pygame.K_s),
@@ -123,6 +126,33 @@ def sprite_hit_time(sprite, center, start, end, radius):
                     if 0 <= hit <= 1:
                         hits.append(hit)
     return min(hits) if hits else None
+
+
+def expanding_ring_hits(start, end, center, start_radius, end_radius, target_radius):
+    start = start.subtract(center)
+    delta = end.subtract(center).subtract(start)
+    radius_delta = end_radius - start_radius
+    for time in (0, 1):
+        distance = start.add(delta.multiply(time)).magnitude()
+        if abs(distance - (start_radius + radius_delta * time)) <= target_radius:
+            return True
+    # Crossing either edge of the target circle also catches fast movement between frames.
+    for offset in (-target_radius, target_radius):
+        radius = start_radius + offset
+        a = delta.x ** 2 + delta.y ** 2 - radius_delta ** 2
+        b = 2 * (start.x * delta.x + start.y * delta.y - radius * radius_delta)
+        c = start.x ** 2 + start.y ** 2 - radius ** 2
+        if abs(a) < 1e-12:
+            roots = () if abs(b) < 1e-12 else (-c / b,)
+        else:
+            discriminant = b * b - 4 * a * c
+            if discriminant < 0:
+                continue
+            root = math.sqrt(discriminant)
+            roots = ((-b - root) / (2 * a), (-b + root) / (2 * a))
+        if any(0 <= time <= 1 and radius + radius_delta * time >= 0 for time in roots):
+            return True
+    return False
 
 
 class Player:
@@ -224,10 +254,60 @@ class Projectile:
         self.size = size
         self.radius = definition["radius"] * size
         self.hit = set()
+        self.age = 0
         self.explode_frame = None  # frames since exploding; None while flying
 
 
 EXPLOSION_FRAMES = FPS // 2
+
+
+class Particle:
+    def __init__(self, kind, pos, vel, lifetime, size):
+        self.kind = kind
+        self.pos = Vector(pos.x, pos.y)
+        self.vel = vel
+        self.lifetime = lifetime
+        self.age = 0
+        self.size = size
+
+    def update(self):
+        self.pos = self.pos.add(self.vel)
+        self.age += 1
+        return self.age < self.lifetime
+
+    def diameter(self):
+        progress = self.age / self.lifetime
+        if self.kind == "blast":
+            return max(1, round(self.size * max(0.05, progress)))
+        return max(1, round(self.size * (1 - progress)))
+
+    def position(self):
+        return self.pos
+
+
+class ElectricParticle(Particle):
+    def __init__(self, pos, target):
+        super().__init__("electric", pos, Vector(0, 0), FPS // 5, 32)
+        self.target = target
+
+    def update(self):
+        self.age += 1
+        return self.age <= self.lifetime
+
+    def diameter(self):
+        return self.size
+
+    def position(self):
+        return self.pos.add(self.target.pos.subtract(self.pos).multiply(self.age / self.lifetime))
+
+
+class EnemyExplosion(Particle):
+    def __init__(self, pos, radius, damage, frame, ring_ratio):
+        super().__init__("blast", pos, Vector(0, 0), EXPLOSION_FRAMES, radius * 2)
+        self.damage = damage
+        self.born_frame = frame
+        self.ring_ratio = ring_ratio
+        self.hit_player = False
 
 
 class Orb:
@@ -705,6 +785,24 @@ class GameWindow(Window):
                 raise ValueError(f"{icon}: expected {len(WEAPON_RARITIES)} weapon rarity costumes")
         self.projectile_sprites = {key: create_sprite("projectiles", definition["sprite"], 0, 0)
                                    for key, definition in self.projectile_definitions.items()}
+        particle_sprite = create_sprite("particles", "particle", 0, 0)
+        blast_sprite = create_sprite("particles", "blast", 0, 0)
+        electric_sprite = create_sprite("particles", "electric", 0, 0)
+        particle_definitions = {sprite["name"]: sprite for sprite in load_set("particles")["sprites"]}
+        self.particle_images = {}
+        for kind, sprite in (("hurt", particle_sprite), ("trail", particle_sprite), ("blast", blast_sprite)):
+            name = "blast" if kind == "blast" else "particle"
+            indices = {costume["name"]: index for index, costume
+                       in enumerate(particle_definitions[name]["costumes"])}
+            self.particle_images[kind] = sprite.costumes[indices[kind]]
+        self.particle_images["electric"] = electric_sprite.image
+        blast_image = self.particle_images["blast"]
+        bounds = blast_image.get_bounding_rect()
+        if not bounds:
+            raise ValueError("particles/blast: blast costume must not be empty")
+        width, height = blast_image.get_size()
+        self.blast_ring_ratio = max(abs(bounds.left / width - 0.5), abs(bounds.right / width - 0.5),
+                                    abs(bounds.top / height - 0.5), abs(bounds.bottom / height - 0.5))
         self.cooldown_sprite = create_sprite("weapons", "weapon_cooldown", 0, 0)
         self.ammo_sprite = create_sprite("weapons", "weapon_ammo", 0, 0)
         self.ammo_reload_costumes = [self.recolor_ammo(costume) for costume in self.ammo_sprite.costumes]
@@ -741,6 +839,9 @@ class GameWindow(Window):
         self.player = Player()
         self.enemies: list[Enemy] = []
         self.projectiles: list[Projectile] = []
+        self.particles = deque(maxlen=MAX_PARTICLES)
+        self.enemy_explosions: list[EnemyExplosion] = []
+        self.particle_random = random.Random()
         self.orbs: list[Orb] = []
         self.enemy_buffs = EnemyBuffs()
         self.active_enemies: list[dict] = []
@@ -791,6 +892,8 @@ class GameWindow(Window):
         keys = pygame.key.get_pressed()
         player = self.player
         self.frames += 1
+        self.update_particles()
+        previous_player_pos = player.pos
 
         bindings = self.bindings
         move = Vector(keys[bindings["move_right"]] - keys[bindings["move_left"]],
@@ -804,6 +907,8 @@ class GameWindow(Window):
             player.move_frames = 0
         player.vel = player.vel.add(move.multiply(accel)).multiply(player.friction)
         player.pos = player.pos.add(player.vel)
+        if self.frames % 5 == 0:
+            self.emit_trail(player.pos, player.vel)
         if player.vel.magnitude() > 0.5:
             target = math.degrees(math.atan2(-player.vel.y, player.vel.x))
             diff = (target - player.angle + 180) % 360 - 180
@@ -826,6 +931,7 @@ class GameWindow(Window):
         self.spawn_enemies()
         self.update_enemies()
         self.update_projectiles()
+        self.update_enemy_explosions(previous_player_pos)
         self.update_orbs()
 
         if player.hp <= 0:
@@ -866,11 +972,15 @@ class GameWindow(Window):
                                                               -math.sin(math.radians(player.angle)))
             player.vel = player.vel.add(direction.normalise().multiply(definition["speed"]))
         elif kind == "nova":
+            self.emit_blast(player.pos, definition["radius"] * 2)
             for enemy in list(self.enemies):
                 offset = enemy.pos.subtract(player.pos)
                 if offset.magnitude() < definition["radius"] + enemy.radius:
                     enemy.vel = enemy.vel.add(offset.normalise().multiply(definition["knockback"]))
-                    enemy.hp -= player.damage * definition["damage"] / 10
+                    damage = player.damage * definition["damage"] / 10
+                    enemy.hp -= damage
+                    if damage > 0:
+                        self.emit_hurt(enemy.pos)
                     if enemy.hp <= 0:
                         self.kill(enemy)
             self.enemies = [e for e in self.enemies if e.hp > 0]
@@ -1008,14 +1118,27 @@ class GameWindow(Window):
             accel = speed * (1 - enemy.friction) / enemy.friction
             enemy.vel = enemy.vel.add(direction.multiply(accel)).multiply(enemy.friction)
             enemy.pos = enemy.pos.add(enemy.vel)
+            if enemy.age % 5 == 0:
+                self.emit_trail(enemy.pos, enemy.vel)
             enemy.rotation = math.degrees(math.atan2(-movement_target.y, movement_target.x))
+            if definition and any(
+                    ability["type"] == "explode_on_death"
+                    and enemy.pos.subtract(player.pos).magnitude() <= ability["radius"] * 0.8
+                    for ability in definition["abilities"]):
+                enemy.hp = 0
+                self.kill(enemy)
+                continue
             if player.invuln == 0 and to_player.magnitude() < enemy.radius + player.radius:
-                player.hp -= enemy.damage * stat_multiplier(enemy, "damage")
+                damage = enemy.damage * stat_multiplier(enemy, "damage")
+                player.hp -= damage
+                if damage > 0:
+                    self.emit_hurt(player.pos)
                 player.invuln = 30
 
         # drop enemies that fell far behind the player
         limit = max(self.width, self.height) * 1.5
-        self.enemies = [e for e in self.enemies if e.pos.subtract(player.pos).magnitude() < limit]
+        self.enemies = [e for e in self.enemies
+                        if e.hp > 0 and e.pos.subtract(player.pos).magnitude() < limit]
 
     def update_confusion_target(self, status):
         radius = status.ability("confusion")["offset_range"]
@@ -1040,7 +1163,10 @@ class GameWindow(Window):
                     if not self.clamp_enemy_health(enemy):
                         break
                     for tick in range(status.ticks - due + 1, status.ticks + 1):
-                        enemy.hp -= status.definition["damage_per_tick"] * status.stacks
+                        damage = status.definition["damage_per_tick"] * status.stacks
+                        enemy.hp -= damage
+                        if damage > 0:
+                            self.emit_hurt(enemy.pos)
                         if enemy.hp <= 0:
                             self.kill(enemy)
                             break
@@ -1055,7 +1181,8 @@ class GameWindow(Window):
                                  and other.pos.subtract(enemy.pos).magnitude() <= jumping["range"]),
                                 key=lambda other: other.pos.subtract(enemy.pos).magnitude())
                             definitions = [active.definition for active in enemy.statuses.values()]
-                            spreads.extend((other, definitions, jumping) for other in nearby[:jumping["targets"]])
+                            spreads.extend((Vector(enemy.pos.x, enemy.pos.y), other, definitions, jumping)
+                                           for other in nearby[:jumping["targets"]])
                     if enemy.hp <= 0:
                         break
                     if status.remaining <= status.duration * 1e-9:
@@ -1071,10 +1198,12 @@ class GameWindow(Window):
                 if enemy.hp <= 0:
                     break
         self.enemies = [enemy for enemy in self.enemies if enemy.hp > 0]
-        for enemy, definitions, jumping in spreads:
+        for origin, enemy, definitions, jumping in spreads:
             if enemy.hp > 0:
                 for definition in definitions:
-                    apply_status(enemy, definition, *application_settings(jumping))
+                    applied = apply_status(enemy, definition, *application_settings(jumping))
+                    if applied and definition["id"] == "electric":
+                        self.particles.append(ElectricParticle(origin, enemy))
                 self.clamp_enemy_health(enemy)
         self.enemies = [enemy for enemy in self.enemies if enemy.hp > 0]
 
@@ -1109,6 +1238,9 @@ class GameWindow(Window):
                     proj.vel = Vector(math.cos(angle) * speed, math.sin(angle) * speed)
             previous_pos = proj.pos
             proj.pos = proj.pos.add(proj.vel)
+            proj.age += 1
+            if proj.age % 5 == 0:
+                self.emit_trail(proj.pos, proj.vel)
             proj.life -= 1
             collisions = []
             for enemy in self.enemies:
@@ -1132,6 +1264,7 @@ class GameWindow(Window):
                     if splash_radius:
                         proj.explode_frame = 0
                         proj.vel = Vector(0, 0)
+                        self.emit_blast(proj.pos, splash_radius * 2)
                         break
                     proj.pierce -= 1
                     if proj.pierce < 0:
@@ -1146,13 +1279,17 @@ class GameWindow(Window):
                             self.damage_enemy(other, proj)
                 proj.explode_frame = 0
                 proj.vel = Vector(0, 0)
+                self.emit_blast(proj.pos, splash_radius * 2)
             if proj.explode_frame is not None or (proj.life > 0 and proj.pierce >= 0):
                 alive.append(proj)
         self.projectiles = alive
         self.enemies = [e for e in self.enemies if e.hp > 0]
 
     def damage_enemy(self, enemy, projectile, multiplier=1.0):
-        enemy.hp -= projectile.damage * multiplier
+        damage = projectile.damage * multiplier
+        enemy.hp -= damage
+        if damage > 0:
+            self.emit_hurt(enemy.pos)
         enemy.vel = enemy.vel.add(projectile.vel.normalise().multiply(projectile.definition["knockback"]))
         if enemy.hp <= 0:
             self.kill(enemy)
@@ -1163,18 +1300,61 @@ class GameWindow(Window):
             self.clamp_enemy_health(enemy)
 
     def kill(self, enemy):
+        abilities = enemy.definition["abilities"] if enemy.definition else ()
+        explosions = [ability for ability in abilities if ability["type"] == "explode_on_death"]
+        if explosions:
+            for ability in explosions:
+                damage = enemy.damage * stat_multiplier(enemy, "damage") * ability["damage_percent"] / 100
+                self.enemy_explosions.append(EnemyExplosion(
+                    enemy.pos, ability["radius"], damage, self.frames, self.blast_ring_ratio))
+        else:
+            self.emit_blast(enemy.pos, enemy.radius * 2)
         self.kills += 1
         base_value = max(1, round((1 + enemy.tier) * self.enemy_buffs.xp_drop * enemy.xp_mult))
         value = round(base_value * stat_multiplier(enemy, "xp_drop"))
         if value:
             self.orbs.append(Orb(Vector(enemy.pos.x, enemy.pos.y), value))
-        for ability in enemy.definition["abilities"] if enemy.definition else ():
-            if ability["type"] == "explode_on_death":
-                player = self.player
-                if player.invuln == 0 and enemy.pos.subtract(player.pos).magnitude() < ability["radius"] + player.radius:
-                    player.hp -= (enemy.damage * stat_multiplier(enemy, "damage")
-                                  * ability["damage_percent"] / 100)
-                    player.invuln = 30
+    def update_particles(self):
+        self.particles = deque((particle for particle in self.particles if particle.update()),
+                               maxlen=MAX_PARTICLES)
+
+    def update_enemy_explosions(self, previous_player_pos):
+        player = self.player
+        alive = []
+        for explosion in self.enemy_explosions:
+            if explosion.age >= explosion.lifetime:
+                continue
+            start_radius = explosion.diameter() * explosion.ring_ratio
+            start_pos = previous_player_pos
+            if explosion.born_frame == self.frames:
+                start_pos = player.pos
+            else:
+                explosion.age += 1
+            end_radius = explosion.diameter() * explosion.ring_ratio
+            if (not explosion.hit_player and player.invuln == 0
+                    and expanding_ring_hits(start_pos, player.pos, explosion.pos,
+                                            start_radius, end_radius, player.radius)):
+                player.hp -= explosion.damage
+                if explosion.damage > 0:
+                    self.emit_hurt(player.pos)
+                player.invuln = 30
+                explosion.hit_player = True
+            alive.append(explosion)
+        self.enemy_explosions = alive
+
+    def emit_blast(self, pos, diameter):
+        self.particles.append(Particle("blast", pos, Vector(0, 0), EXPLOSION_FRAMES, diameter))
+
+    def emit_hurt(self, pos):
+        for _ in range(6):
+            angle = self.particle_random.uniform(0, math.tau)
+            speed = self.particle_random.uniform(1, 3)
+            velocity = Vector(math.cos(angle) * speed, math.sin(angle) * speed)
+            self.particles.append(Particle("hurt", pos, velocity, FPS // 3, 8))
+
+    def emit_trail(self, pos, velocity):
+        if velocity.magnitude() > 0.5:
+            self.particles.append(Particle("trail", pos, Vector(0, 0), FPS // 3, 8))
 
     def update_orbs(self):
         player = self.player
@@ -1575,6 +1755,12 @@ class GameWindow(Window):
         for gy in range(int(oy) - grid, self.height + grid, grid):
             surface.fill((40, 43, 52), (0, gy, self.width, 1))
 
+        for particle in chain(self.particles, self.enemy_explosions):
+            diameter = particle.diameter()
+            image = transformed_static_image(self.particle_images[particle.kind], (diameter, diameter), 0)
+            center = self.to_screen(particle.position())
+            surface.blit(image, image.get_rect(center=(round(center[0]), round(center[1]))))
+
         for orb in self.orbs:
             if orb.lifetime <= ORB_LIFETIME // 8 and orb.lifetime // (FPS // 4) % 2:
                 continue
@@ -1595,13 +1781,6 @@ class GameWindow(Window):
                 surface.blit(overlay, overlay.get_rect(center=(round(center[0]), round(center[1]))))
         for proj in self.projectiles:
             if proj.explode_frame is not None:
-                progress = proj.explode_frame / EXPLOSION_FRAMES
-                diameter = max(1, int(proj.definition["splash_radius"] * 2 * progress))
-                blast = pygame.transform.smoothscale(
-                    self.projectile_sprites[proj.movement["type"]].image, (diameter, diameter))
-                blast.set_alpha(int(255 * (1 - progress)))
-                center = self.to_screen(proj.pos)
-                surface.blit(blast, blast.get_rect(center=(round(center[0]), round(center[1]))))
                 continue
             sprite = self.projectile_sprites[proj.movement["type"]]
             sprite.x, sprite.y = self.to_screen(proj.pos)
@@ -1788,7 +1967,8 @@ class GameWindow(Window):
             elif ability["type"] == "regenerate":
                 lines.append(f"Regeneration: {ability['percent_per_second']:g}% HP / s")
             elif ability["type"] == "explode_on_death":
-                lines.append(f"Death explosion: radius {ability['radius']}, {ability['damage_percent']}% damage")
+                lines.append(f"Explodes within {ability['radius'] * 0.8:g} units: "
+                             f"radius {ability['radius']}, {ability['damage_percent']}% damage")
         return lines
 
     def draw_pause_menu(self, surface):

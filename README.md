@@ -1,5 +1,7 @@
 Rogueshot - A roguelike game with simple graphics
 
+dont edit this file
+
 ## Running on macOS
 
 Install Python 3.10 or newer, then open Terminal in the project directory and run:
