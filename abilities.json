@@ -1,0 +1,12 @@
+[
+  {"id": "dash", "name": "Dash", "rarity": "Common", "description": "Burst forward in your movement direction.",
+   "icon": "ability_dash", "type": "dash", "cooldown_frames": 180, "speed": 22},
+  {"id": "nova", "name": "Nova", "rarity": "Common", "description": "Blast nearby enemies for damage and knock them back.",
+   "icon": "ability_nova", "type": "nova", "cooldown_frames": 300, "radius": 160, "damage": 40, "knockback": 14},
+  {"id": "magnet", "name": "Magnet", "rarity": "Uncommon", "description": "Pull in every experience orb near you.",
+   "icon": "ability_magnet", "type": "magnet", "cooldown_frames": 600, "radius": 700},
+  {"id": "shield", "name": "Shield", "rarity": "Rare", "description": "Become invulnerable for some time.",
+   "icon": "ability_shield", "type": "shield", "cooldown_frames": 900, "duration_frames": 120},
+  {"id": "mend", "name": "Mend", "rarity": "Epic", "description": "Instantly restore some health.",
+   "icon": "ability_mend", "type": "heal", "cooldown_frames": 1200, "heal_percent": 30}
+]

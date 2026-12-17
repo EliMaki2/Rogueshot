@@ -1,0 +1,51 @@
+[
+  {
+    "id": "pistol", "name": "Pistol", "rarity": "Common", "description": "A reliable, simple weapon.",
+    "icon": "pistol",
+    "stats": {"damage": 100, "cooldown": 100, "projectile_speed": 100, "projectile_life": 100, "magazine_size": 12, "reload_speed": 1.5},
+    "projectiles": [{"type": "bullet", "count": 1, "spread_degrees": 3, "movement": "straight"}]
+  },
+  {
+    "id": "shotgun", "name": "Shotgun", "rarity": "Common", "description": "Fires a wide spread of lighter shots.",
+    "icon": "shotgun",
+    "stats": {"damage": 55, "cooldown": 180, "projectile_speed": 90, "projectile_life": 65, "magazine_size": 6, "reload_speed": 2.0},
+    "projectiles": [{"type": "pellet", "count": 3, "spread_degrees": 16, "movement": "straight"}]
+  },
+  {
+    "id": "sniper", "name": "Sniper", "rarity": "Common", "description": "Fast bullets that hit hard.",
+    "icon": "rifle",
+    "stats": {"damage": 200, "cooldown": 220, "projectile_speed": 170, "projectile_life": 200, "magazine_size": 5, "reload_speed": 2.0},
+    "projectiles": [{"type": "bullet", "count": 1, "spread_degrees": 1, "movement": "straight"}]
+  },
+  {
+    "id": "missile", "name": "Missile", "rarity": "Uncommon", "description": "Fires slow homing projectiles.",
+    "icon": "rocket",
+    "stats": {"damage": 110, "cooldown": 160, "projectile_speed": 60, "projectile_life": 170, "magazine_size": 4, "reload_speed": 2.0},
+    "projectiles": [{"type": "seeker", "count": 1, "spread_degrees": 12, "movement": "homing", "turn_rate_degrees": 5, "seek_range": 300}]
+  },
+  {
+    "id": "grenade", "name": "Grenade", "rarity": "Uncommon", "description": "Fires a large explosive projectile.",
+    "icon": "grenade",
+    "stats": {"damage": 160, "cooldown": 260, "projectile_speed": 60, "projectile_life": 40, "magazine_size": 4, "reload_speed": 2.0},
+    "projectiles": [{"type": "blast", "count": 1, "spread_degrees": 2, "movement": "straight"}]
+  },
+  {
+    "id": "taser", "name": "Taser", "rarity": "Rare", "description": "Fires a spread of homing shots.",
+    "icon": "taser",
+    "stats": {"damage": 120, "cooldown": 200, "projectile_speed": 100, "projectile_life": 130, "magazine_size": 6, "reload_speed": 1.5},
+    "projectiles": [{"type": "pellet", "count": 5, "spread_degrees": 8, "movement": "homing", "turn_rate_degrees": 6, "seek_range": 200}]
+  },
+  {
+    "id": "repulsor", "name": "Repulsor", "rarity": "Epic", "description": "Shots push enemies away.",
+    "icon": "rifle",
+    "stats": {"damage": 150, "cooldown": 125, "projectile_speed": 110, "projectile_life": 100, "magazine_size": 8, "reload_speed": 1.5},
+    "projectiles": [{"type": "repulsor", "count": 1, "spread_degrees": 12, "movement": "straight"}]
+  },
+  {
+    "id": "lance", "name": "Lance", "rarity": "Legendary", "description": "Powerful shots pierce multiple enemies.",
+    "icon": "rocket",
+    "stats": {"damage": 190, "cooldown": 160, "projectile_speed": 80, "projectile_life": 120, "magazine_size": 5, "reload_speed": 2.0},
+    "projectiles": [{"type": "lance", "count": 1, "spread_degrees": 4, "movement": "straight"},
+                    {"type": "lance", "count": 2, "spread_degrees": 4, "movement": "straight", "delay_frames": 6}]
+  }
+]

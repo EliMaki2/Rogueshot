@@ -1,2 +1,22 @@
-Use the following command in the parent folder to package the game as a exe folder.
-python -m PyInstaller --noconfirm --windowed --name rougeshot --hidden-import map_editor --add-data "Background\map_presets;Background\map_presets" --add-data "Assets;Assets" main.py
+Rogueshot - A roguelike game with simple graphics
+
+## Running on macOS
+
+Install Python 3.10 or newer, then open Terminal in the project directory and run:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install pygame
+python roguelike.py
+```
+
+## Running on Windows
+
+Install Python 3.10 or newer, then open Terminal in the project directory and run:
+
+```sh
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install pygame
+.\.venv\Scripts\python.exe roguelike.py
+```
