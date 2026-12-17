@@ -1,8 +1,9 @@
 [
   {"id": "bullet", "sprite": "weapon_projectile_0", "radius": 5, "pierce": 0, "knockback": 0, "splash_radius": 0},
   {"id": "pellet", "sprite": "weapon_projectile_1", "radius": 5, "pierce": 0, "knockback": 0, "splash_radius": 0},
-  {"id": "blast", "sprite": "weapon_projectile_2", "radius": 6, "pierce": 0, "knockback": 0, "splash_radius": 65},
+  {"id": "blast", "sprite": "weapon_projectile_2", "radius": 6, "pierce": 0, "knockback": 0, "splash_radius": 65, "statuses": [{"id": "burn", "chance_percent": 50, "duration_percent": 200, "stacks": 1}]},
   {"id": "seeker", "sprite": "weapon_projectile_3", "radius": 5, "pierce": 0, "knockback": 0, "splash_radius": 0},
   {"id": "repulsor", "sprite": "weapon_projectile_4", "radius": 6, "pierce": 0, "knockback": 7, "splash_radius": 0},
-  {"id": "lance", "sprite": "weapon_projectile_5", "radius": 6, "pierce": 2, "knockback": 0, "splash_radius": 0}
+  {"id": "lance", "sprite": "weapon_projectile_5", "radius": 6, "pierce": 2, "knockback": 0, "splash_radius": 0},
+  {"id": "tase", "sprite": "weapon_projectile_3", "radius": 4, "pierce": 0, "knockback": 0, "splash_radius": 0, "statuses": [{"id": "electric", "chance_percent": 30, "duration_percent": 150, "stacks": 1}]}
 ]

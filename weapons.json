@@ -33,7 +33,7 @@
     "id": "taser", "name": "Taser", "rarity": "Rare", "description": "Fires a spread of slightly homing shots.",
     "icon": "taser",
     "stats": {"damage": 100, "cooldown": 200, "projectile_speed": 60, "projectile_life": 60, "magazine_size": 6, "reload_speed": 2.5, "projectile_size": 1},
-    "projectiles": [{"type": "seeker", "count": 2, "spread_degrees": 8, "movement": "homing", "turn_rate_degrees": 3, "seek_range": 100}]
+    "projectiles": [{"type": "tase", "count": 2, "spread_degrees": 8, "movement": "homing", "turn_rate_degrees": 2, "seek_range": 100}]
   },
   {
     "id": "repulsor", "name": "Repulsor", "rarity": "Epic", "description": "Shots push enemies away.",

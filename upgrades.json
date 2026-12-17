@@ -3,9 +3,9 @@
     {"name": "Strength Up", "desc": "Makes all attacks do {value}% more damage", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.25, 1.5, 1.75, 2.0], "operator": "mult"}]},
     {"name": "Attack Rate Up", "desc": "All weapons attack {value}% faster", "min_tier": "Common", "effects": [{"stat": "fire_delay", "value": [1.1, 1.25, 1.33, 1.45, 1.7], "operator": "divide"}]},
     {"name": "Reload Speed Up", "desc": "All weapons reload {value}% faster", "min_tier": "Uncommon", "effects": [{"stat": "reload_speed", "value": [1.05, 1.1, 1.15, 1.2], "operator": "mult"}]},
-    {"name": "Speed Up", "desc": "Increases player movement speed by {value}", "min_tier": "Common", "effects": [{"stat": "speed", "value": [1, 2, 4, 5, 8], "operator": "add"}]},
+    {"name": "Speed Up", "desc": "Increases player movement speed by {value}", "min_tier": "Common", "effects": [{"stat": "speed", "value": [0.2, 0.5, 1, 1.5, 2], "operator": "add"}]},
     {"name": "Vitality Up", "desc": "Increases and restores {value} health", "min_tier": "Common", "effects": [{"stat": "max_hp", "value": [18, 25, 35, 45, 50], "operator": "add"}, {"stat": "hp", "value": [18, 25, 35, 45, 50], "operator": "add", "max": "max_hp"}]},
-    {"name": "Magnet Range Up", "desc": "Makes player pickup range {value}% larger", "min_tier": "Common", "effects": [{"stat": "pickup_range", "value": [1.25, 1.5, 1.75, 2.0, 2.5], "operator": "mult"}]},
+    {"name": "Pickup Range Up", "desc": "Makes player pickup range {value}% larger", "min_tier": "Common", "effects": [{"stat": "pickup_range", "value": [1.25, 1.5, 1.75, 2.0, 2.5], "operator": "mult"}]},
     {"name": "Regeneration Up", "desc": "Improves natural health regneration by {value}", "min_tier": "Uncommon", "effects": [{"stat": "regen", "value": [1.0, 1.4, 1.8, 2.0], "operator": "add"}]},
     {"name": "Instant Healing", "desc": "Restores {value}% of health instantly", "min_tier": "Common", "effects": [{"stat": "hp", "value": [35, 50, 70, 90, 100], "operator": "add", "of": "max_hp", "max": "max_hp"}]},
     {"name": "Luck Up", "desc": "Makes rarer upgrades appear {value} more frequently", "min_tier": "Uncommon", "effects": [{"stat": "luck", "value": [0.3, 0.4, 0.5, 0.6], "operator": "add"}]}
@@ -40,6 +40,7 @@
     "missile": [
       {"name": "Missile: Bigger Warhead", "desc": "Upgrades Missile damage by {value}%", "min_tier": "Common", "effects": [{"stat": "damage", "value": [1.1, 1.15, 1.22, 1.3, 1.4], "operator": "mult"}]},
       {"name": "Missile: Primed Launcher", "desc": "Upgrades Missile fire rate by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "cooldown", "value": [1.1, 1.15, 1.22, 1.3], "operator": "divide"}]},
+      {"name": "Missile: Flared Engine", "desc": "Increases Missile projectile speed by {value}%", "min_tier": "Uncommon", "effects": [{"stat": "projectile_speed", "value": [1.1, 1.15, 1.22, 1.3], "operator": "mult"}]},
       {"name": "Missile: Small Shells", "desc": "Increases Missile magazine size by {value}", "min_tier": "Common", "effects": [{"stat": "magazine_size", "value": [1, 2, 3, 4, 5], "operator": "add"}]},
       {"name": "Missile: Reload Tunnel", "desc": "Decreases Missile reload time by {value}%", "min_tier": "Common", "effects": [{"stat": "reload_speed", "value": [1.1, 1.2, 1.3, 1.4, 1.5], "operator": "divide"}]},
       {"name": "Missile: Launcher Battery", "desc": "Increases Missile multishot by {value}", "min_tier": "Rare", "effects": [{"stat": "multishot", "value": [1, 2, 4], "operator": "add"}]}

@@ -10,6 +10,8 @@ import pygame
 import Pyscreen
 from assets.sprite_sets import load_set
 from Pyscreen import Sprite, Window, Vector, windows, create_sprite
+from status_effects import (application_settings, apply_status, load_status_effects,
+                            parse_status_application, stat_multiplier)
 
 FPS = 60
 RELOAD_DELAY_FRAMES = FPS // 10
@@ -61,6 +63,13 @@ def tinted_enemy_image(image, color):
 def transformed_static_image(image, size, rotation):
     scaled = pygame.transform.smoothscale(image, size)
     return pygame.transform.rotozoom(scaled, rotation, 1)
+
+
+@lru_cache(maxsize=256)
+def status_overlay_image(image, size):
+    overlay = pygame.transform.smoothscale(image, size)
+    overlay.set_alpha(128)
+    return overlay
 
 
 def draw_static_sprite(sprite, surface):
@@ -164,6 +173,7 @@ class Enemy:
         self.tier = 0
         self.age = 0
         self.xp_mult = 1.0
+        self.statuses = {}
         self.projectile_hit_radius = 0
         for part in ("head", "body"):
             sprite = self.sprites[part]
@@ -270,6 +280,7 @@ def load_weapon_data():
         projectile_data = json.load(file)
     if not isinstance(projectile_data, list):
         raise ValueError("projectiles.json must contain a list of projectiles")
+    statuses = load_status_effects()
     projectile_catalog = {}
     for definition in projectile_data:
         projectile_id = definition["id"]
@@ -277,6 +288,18 @@ def load_weapon_data():
             raise ValueError(f"Invalid or duplicate projectile ID: {projectile_id!r}")
         if definition["radius"] <= 0 or any(definition[key] < 0 for key in ("pierce", "knockback", "splash_radius")):
             raise ValueError(f"Invalid projectile definition: {projectile_id}")
+        applications = definition.get("statuses", [])
+        if not isinstance(applications, list):
+            raise ValueError(f"{projectile_id}: statuses must be a list")
+        status_ids = set()
+        for application in applications:
+            try:
+                status_id, _ = parse_status_application(application)
+            except ValueError as exc:
+                raise ValueError(f"{projectile_id}: invalid status application") from exc
+            if status_id not in statuses or status_id in status_ids:
+                raise ValueError(f"{projectile_id}: unknown or duplicate status ID {status_id!r}")
+            status_ids.add(status_id)
         projectile_catalog[projectile_id] = definition
     ids = set()
     projectiles = {}
@@ -669,6 +692,11 @@ class GameWindow(Window):
                 if any(index >= len(self.enemy_templates[key].costumes) for index in part["costumes"]):
                     raise ValueError(f"{enemy['id']}: invalid costume for {key}")
         self.orb_sprite = create_sprite("player_effects", "exp_orb", 0, 0)
+        self.status_definitions = load_status_effects()
+        self.status_overlays = {}
+        for status_id, definition in self.status_definitions.items():
+            overlay = definition["overlay"]
+            self.status_overlays[status_id] = create_sprite(overlay["set"], overlay["sprite"], 0, 0).image
         self.weapon_definitions, self.projectile_definitions = load_weapon_data()
         self.weapon_icons = {weapon["icon"]: create_sprite("weapons", weapon["icon"], 0, 0)
                              for weapon in self.weapon_definitions}
@@ -948,11 +976,21 @@ class GameWindow(Window):
 
     def update_enemies(self):
         player = self.player
+        self.update_statuses()
         self.separate_enemies()
         for enemy in self.enemies:
             to_player = player.pos.subtract(enemy.pos)
             enemy.age += 1
-            direction = to_player.normalise()
+            confused = next((status for status in enemy.statuses.values()
+                             if status.ability("confusion")), None)
+            if confused:
+                if confused.target is None:
+                    self.update_confusion_target(confused)
+                movement_target = confused.target.subtract(enemy.pos)
+            else:
+                movement_target = to_player
+            direction = movement_target.normalise()
+            speed = enemy.speed * stat_multiplier(enemy, "speed")
             definition = enemy.definition
             if definition:
                 movement = definition["movement"]
@@ -963,20 +1001,82 @@ class GameWindow(Window):
                     direction = Vector(direction.x * cos - direction.y * sin, direction.x * sin + direction.y * cos)
                 for ability in definition["abilities"]:
                     if ability["type"] == "regenerate":
-                        enemy.hp = min(enemy.max_hp, enemy.hp + enemy.max_hp * ability["percent_per_second"] / 100 / FPS)
+                        max_hp = enemy.max_hp * stat_multiplier(enemy, "hp")
+                        enemy.hp = min(max_hp, enemy.hp + max_hp * ability["percent_per_second"] / 100 / FPS)
                     elif ability["type"] == "dash" and enemy.age % ability["interval_frames"] == 0:
-                        enemy.vel = enemy.vel.add(direction.multiply(enemy.speed * ability["boost"]))
-            accel = enemy.speed * (1 - enemy.friction) / enemy.friction
+                        enemy.vel = enemy.vel.add(direction.multiply(speed * ability["boost"]))
+            accel = speed * (1 - enemy.friction) / enemy.friction
             enemy.vel = enemy.vel.add(direction.multiply(accel)).multiply(enemy.friction)
             enemy.pos = enemy.pos.add(enemy.vel)
-            enemy.rotation = math.degrees(math.atan2(-to_player.y, to_player.x))
+            enemy.rotation = math.degrees(math.atan2(-movement_target.y, movement_target.x))
             if player.invuln == 0 and to_player.magnitude() < enemy.radius + player.radius:
-                player.hp -= enemy.damage
+                player.hp -= enemy.damage * stat_multiplier(enemy, "damage")
                 player.invuln = 30
 
         # drop enemies that fell far behind the player
         limit = max(self.width, self.height) * 1.5
         self.enemies = [e for e in self.enemies if e.pos.subtract(player.pos).magnitude() < limit]
+
+    def update_confusion_target(self, status):
+        radius = status.ability("confusion")["offset_range"]
+        status.target = self.player.pos.add(Vector(random.uniform(-radius, radius), random.uniform(-radius, radius)))
+
+    def clamp_enemy_health(self, enemy):
+        enemy.hp = min(enemy.hp, max(0, enemy.max_hp * stat_multiplier(enemy, "hp")))
+        if enemy.hp <= 0:
+            self.kill(enemy)
+            return False
+        return True
+
+    def update_statuses(self):
+        spreads = []
+        for enemy in self.enemies:
+            for status_id, status in list(enemy.statuses.items()):
+                elapsed = 1 / FPS
+                while elapsed > 1e-9:
+                    step = min(elapsed, status.remaining, status.until_tick)
+                    due = status.advance(step)
+                    elapsed -= step
+                    if not self.clamp_enemy_health(enemy):
+                        break
+                    for tick in range(status.ticks - due + 1, status.ticks + 1):
+                        enemy.hp -= status.definition["damage_per_tick"] * status.stacks
+                        if enemy.hp <= 0:
+                            self.kill(enemy)
+                            break
+                        confusion = status.ability("confusion")
+                        if confusion and tick % confusion["every_ticks"] == 0:
+                            self.update_confusion_target(status)
+                        jumping = status.ability("jumping")
+                        if jumping and tick % jumping["every_ticks"] == 0:
+                            nearby = sorted(
+                                (other for other in self.enemies
+                                 if other is not enemy and other.hp > 0
+                                 and other.pos.subtract(enemy.pos).magnitude() <= jumping["range"]),
+                                key=lambda other: other.pos.subtract(enemy.pos).magnitude())
+                            definitions = [active.definition for active in enemy.statuses.values()]
+                            spreads.extend((other, definitions, jumping) for other in nearby[:jumping["targets"]])
+                    if enemy.hp <= 0:
+                        break
+                    if status.remaining <= status.duration * 1e-9:
+                        if status.ability("lasting") and status.stacks > 1:
+                            status.stacks -= 1
+                            status.remaining = status.duration
+                        else:
+                            del enemy.statuses[status_id]
+                            self.clamp_enemy_health(enemy)
+                            break
+                        if not self.clamp_enemy_health(enemy):
+                            break
+                if enemy.hp <= 0:
+                    break
+        self.enemies = [enemy for enemy in self.enemies if enemy.hp > 0]
+        for enemy, definitions, jumping in spreads:
+            if enemy.hp > 0:
+                for definition in definitions:
+                    apply_status(enemy, definition, *application_settings(jumping))
+                self.clamp_enemy_health(enemy)
+        self.enemies = [enemy for enemy in self.enemies if enemy.hp > 0]
 
     def update_projectiles(self):
         alive = []
@@ -1056,16 +1156,24 @@ class GameWindow(Window):
         enemy.vel = enemy.vel.add(projectile.vel.normalise().multiply(projectile.definition["knockback"]))
         if enemy.hp <= 0:
             self.kill(enemy)
+        else:
+            for entry in projectile.definition.get("statuses", ()):
+                status_id, settings = parse_status_application(entry)
+                apply_status(enemy, self.status_definitions[status_id], *settings)
+            self.clamp_enemy_health(enemy)
 
     def kill(self, enemy):
         self.kills += 1
-        value = max(1, round((1 + enemy.tier) * self.enemy_buffs.xp_drop * enemy.xp_mult))
-        self.orbs.append(Orb(Vector(enemy.pos.x, enemy.pos.y), value))
+        base_value = max(1, round((1 + enemy.tier) * self.enemy_buffs.xp_drop * enemy.xp_mult))
+        value = round(base_value * stat_multiplier(enemy, "xp_drop"))
+        if value:
+            self.orbs.append(Orb(Vector(enemy.pos.x, enemy.pos.y), value))
         for ability in enemy.definition["abilities"] if enemy.definition else ():
             if ability["type"] == "explode_on_death":
                 player = self.player
                 if player.invuln == 0 and enemy.pos.subtract(player.pos).magnitude() < ability["radius"] + player.radius:
-                    player.hp -= enemy.damage * ability["damage_percent"] / 100
+                    player.hp -= (enemy.damage * stat_multiplier(enemy, "damage")
+                                  * ability["damage_percent"] / 100)
                     player.invuln = 30
 
     def update_orbs(self):
@@ -1479,6 +1587,12 @@ class GameWindow(Window):
                 sprite.x, sprite.y = self.to_screen(enemy.part_center(part))
                 sprite.rotation = enemy.rotation
                 sprite.draw_loop(surface)
+            for status_id in enemy.statuses:
+                image = self.status_overlays[status_id]
+                diameter = max(1, round(enemy.radius * 2))
+                overlay = status_overlay_image(image, (diameter, diameter))
+                center = self.to_screen(enemy.pos)
+                surface.blit(overlay, overlay.get_rect(center=(round(center[0]), round(center[1]))))
         for proj in self.projectiles:
             if proj.explode_frame is not None:
                 progress = proj.explode_frame / EXPLOSION_FRAMES

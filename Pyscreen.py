@@ -8,7 +8,7 @@ pygame.init()
 desktop_sizes = pygame.display.get_desktop_sizes()
 user_width, user_height = desktop_sizes[0]
 user_width -= 30
-user_height -= 30
+user_height -= 60
 target_width = 1920
 target_height = 1080
 width_ratio = user_width / target_width
@@ -416,7 +416,7 @@ class Window:
             self.resizing = False
 
 windows:list[Window] = []
-selected_window: Window | None = None
+selected_window = None
 
 class App:
     def __init__(self, image, window:Window, x, y, size = 50, single_open=True, name="App"):

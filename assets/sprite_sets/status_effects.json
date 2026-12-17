@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "name": "status_effects",
+  "sprites": [
+    {
+      "name": "burn",
+      "size": [
+        32,
+        32
+      ],
+      "hitboxes": [],
+      "costumes": [
+        {
+          "name": "default",
+          "shapes": [
+            {
+              "type": "polygon",
+              "points": [
+                [
+                  16,
+                  1
+                ],
+                [
+                  27,
+                  19
+                ],
+                [
+                  24,
+                  28
+                ],
+                [
+                  16,
+                  31
+                ],
+                [
+                  8,
+                  28
+                ],
+                [
+                  5,
+                  19
+                ]
+              ],
+              "color": [
+                255,
+                95,
+                25
+              ],
+              "width": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "electric",
+      "size": [
+        32,
+        32
+      ],
+      "hitboxes": [],
+      "costumes": [
+        {
+          "name": "default",
+          "shapes": [
+            {
+              "type": "circle",
+              "points": [
+                [
+                  16,
+                  16
+                ],
+                [
+                  31,
+                  16
+                ]
+              ],
+              "color": [
+                90,
+                173,
+                238
+              ],
+              "width": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "blinding",
+      "size": [
+        32,
+        32
+      ],
+      "hitboxes": [],
+      "costumes": [
+        {
+          "name": "default",
+          "shapes": [
+            {
+              "type": "circle",
+              "points": [
+                [
+                  16,
+                  16
+                ],
+                [
+                  31,
+                  16
+                ]
+              ],
+              "color": [
+                138,
+                100,
+                177
+              ],
+              "width": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "burn", "name": "Burn", "alignment": "negative",
+    "duration_seconds": 5, "tick_seconds": 1, "damage_per_tick": 2, "max_stacks": 10,
+    "overlay": {"set": "status_effects", "sprite": "burn"},
+    "stats": [],
+    "abilities": [{"type": "lasting"}]
+  },
+  {
+    "id": "electric", "name": "Electric", "alignment": "negative",
+    "duration_seconds": 4, "tick_seconds": 0.5, "damage_per_tick": 1, "max_stacks": 3,
+    "overlay": {"set": "status_effects", "sprite": "electric"},
+    "stats": [{"stat": "speed", "percent": 80, "when": "tick", "duration_seconds": 0.25}],
+    "abilities": [{"type": "jumping", "every_ticks": 2, "targets": 1, "range": 120,
+                   "chance_percent": 60, "duration_percent": 100, "stacks": 1}]
+  },
+  {
+    "id": "blinding", "name": "Blinding", "alignment": "negative",
+    "duration_seconds": 6, "tick_seconds": 1, "damage_per_tick": 0, "max_stacks": 3,
+    "overlay": {"set": "status_effects", "sprite": "blinding"},
+    "stats": [{"stat": "speed", "percent": 10, "when": "tick", "duration_seconds": 0.1}],
+    "abilities": [{"type": "confusion", "every_ticks": 2, "offset_range": 60}]
+  }
+]
