@@ -134,7 +134,9 @@ class Sprite:
 
     def draw_loop(self, target_surface):
         size = self._scaled_size()
-        if self.cache_scaled:
+        if size == self.image.get_size():
+            scaled_image = self.image
+        elif self.cache_scaled:
             key = (self.image, size)
             if self._scaled_image_key != key:
                 self._scaled_image = pygame.transform.smoothscale(self.image, size)
@@ -142,7 +144,10 @@ class Sprite:
             scaled_image = self._scaled_image
         else:
             scaled_image = pygame.transform.smoothscale(self.image, size)
-        rotated_image = pygame.transform.rotozoom(scaled_image, self.rotation, 1)
+        if self.rotation % 360 == 0:
+            rotated_image = scaled_image
+        else:
+            rotated_image = pygame.transform.rotozoom(scaled_image, self.rotation, 1)
         rect = rotated_image.get_rect(center=self._image_center())
         target_surface.blit(rotated_image, rect.topleft)
 
@@ -312,6 +317,12 @@ class Window:
         return ui
 
     def draw_loop(self, target_surface):
+        self.render()
+        target_surface.blit(self.screen, (0, 0))
+
+    def render(self):
+        if self.screen.get_size() != (self.width, self.height):
+            self.screen = pygame.Surface((self.width, self.height))
         self.screen.fill((0, 0, 0))
         if self.cache_ui:
             key = (self.width, self.height, tuple(self.ui_tint), self.detailable,
@@ -335,7 +346,6 @@ class Window:
                 self._selection_surface = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
                 self._selection_surface.fill((255, 255, 200, 50))
             self.screen.blit(self._selection_surface, (0, 0))
-        target_surface.blit(self.screen, (0, 0))
 
     @staticmethod
     def _ui_sprite_state(sprite):
@@ -502,6 +512,8 @@ def event_screen_loop(event):
     for app in apps:
         app.event_loop(event)
 
+_scaled_buffers = {}
+
 def draw_screen_loop(target_surface, width_scale, height_scale):
     target_surface.fill((50, 50, 50))
     for app in apps:
@@ -528,16 +540,18 @@ def draw_screen_loop(target_surface, width_scale, height_scale):
         label_rect.x = max(0, min(label_rect.x, target_surface.get_width() - label_rect.width))
         target_surface.blit(label, label_rect)
     for window in windows:
-        window_surface = pygame.Surface((window.width, window.height))
-        window.draw_loop(window_surface)
-        scaled_surface = pygame.transform.scale(
-            window_surface,
-            (int(window.width * width_scale), int(window.height * height_scale))
-        )
-        target_surface.blit(
-            scaled_surface,
-            (int(window.x * width_scale), int(window.y * height_scale))
-        )
+        window.render()
+        scaled_size = (int(window.width * width_scale), int(window.height * height_scale))
+        pos = (int(window.x * width_scale), int(window.y * height_scale))
+        if scaled_size == window.screen.get_size():
+            target_surface.blit(window.screen, pos)
+            continue
+        scaled_surface = _scaled_buffers.get(window)
+        if scaled_surface is None or scaled_surface.get_size() != scaled_size:
+            scaled_surface = pygame.Surface(scaled_size)
+            _scaled_buffers[window] = scaled_surface
+        pygame.transform.scale(window.screen, scaled_size, scaled_surface)
+        target_surface.blit(scaled_surface, pos)
 
 if __name__ == "__main__":
     running = True

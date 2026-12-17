@@ -8,6 +8,7 @@ from pathlib import Path
 import pygame
 
 import Pyscreen
+from assets.sprite_sets import load_set
 from Pyscreen import Sprite, Window, Vector, windows, create_sprite
 
 FPS = 60
@@ -253,6 +254,11 @@ WEAPON_FIRST_RARITY_UPGRADES = 3
 WEAPON_RARITY_UPGRADE_INCREMENT = 2
 
 
+def weapon_rarity_threshold(tier):
+    return tier * (2 * WEAPON_FIRST_RARITY_UPGRADES +
+                   (tier - 1) * WEAPON_RARITY_UPGRADE_INCREMENT) // 2
+
+
 def load_weapon_data():
     with (DATA_DIR / "weapons.json").open(encoding="utf-8") as file:
         weapons = json.load(file)
@@ -369,28 +375,40 @@ class Weapon:
         self.ammo = self.definition["stats"]["magazine_size"]
         self.reload_elapsed = None
 
-    def record_upgrade(self):
+    def record_upgrade(self, points):
         tier = WEAPON_RARITY_INDEX[self.definition["rarity"]] + 1
         if tier >= len(WEAPON_RARITIES):
             raise ValueError("An Arcane weapon cannot receive weapon upgrades")
-        self.upgrade_count += 1
-        threshold = tier * (2 * WEAPON_FIRST_RARITY_UPGRADES +
-                            (tier - 1) * WEAPON_RARITY_UPGRADE_INCREMENT) // 2
-        if self.upgrade_count < threshold:
-            return
-        stats = self.definition["stats"]
-        stats["damage"] *= 1.5
-        stats["cooldown"] /= 1.5
-        stats["reload_speed"] /= 1.5
-        old_base = math.floor(self.base_magazine_size * 1.5 ** (tier - 1) + 0.5)
-        new_base = math.floor(self.base_magazine_size * 1.5 ** tier + 0.5)
-        stats["magazine_size"] += new_base - old_base
-        self.definition["rarity"] = WEAPON_RARITIES[tier]
+        self.upgrade_count += points
+        while tier < len(WEAPON_RARITIES):
+            if self.upgrade_count < weapon_rarity_threshold(tier):
+                break
+            stats = self.definition["stats"]
+            stats["damage"] *= 1.5
+            stats["cooldown"] /= 1.5
+            stats["reload_speed"] /= 1.5
+            old_base = math.floor(self.base_magazine_size * 1.5 ** (tier - 1) + 0.5)
+            new_base = math.floor(self.base_magazine_size * 1.5 ** tier + 0.5)
+            stats["magazine_size"] += new_base - old_base
+            self.definition["rarity"] = WEAPON_RARITIES[tier]
+            if tier == len(WEAPON_RARITIES) - 1:
+                for stat in ("damage", "magazine_size", "projectile_speed", "projectile_life", "multishot"):
+                    stats[stat] *= 2
+                stats["cooldown"] /= 2
+                stats["reload_speed"] /= 2
+            tier += 1
+
+    def progress_costume(self):
+        tier = WEAPON_RARITY_INDEX[self.definition["rarity"]]
         if tier == len(WEAPON_RARITIES) - 1:
-            for stat in ("damage", "magazine_size", "projectile_speed", "projectile_life", "multishot"):
-                stats[stat] *= 2
-            stats["cooldown"] /= 2
-            stats["reload_speed"] /= 2
+            return None
+        progress = self.upgrade_count - weapon_rarity_threshold(tier)
+        if progress == 0:
+            return "empty"
+        next_rarity = WEAPON_RARITIES[tier + 1].lower()
+        if next_rarity == "mythical":
+            next_rarity = "mithical"
+        return f"{next_rarity}{progress}"
 
     def ammo_progress(self, reload_speed):
         stats = self.definition["stats"]
@@ -621,7 +639,7 @@ class WeaponUpgrade(Upgrade):
             raise ValueError(f"{self.name}: weapon is not equipped or is already Arcane")
         super().apply(game, offset)
         for weapon in weapons:
-            weapon.record_upgrade()
+            weapon.record_upgrade(self.min_index + offset + 1)
 
 
 def ability_upgrades(ability_definitions):
@@ -640,7 +658,7 @@ def ability_upgrades(ability_definitions):
 
 
 class GameWindow(Window):
-    def __init__(self, width=1000, height=700, x=100, y=100):
+    def __init__(self, width=1900, height=1060, x=10, y=10):
         self.world = Sprite(pygame.Surface((width, height)), width / 2, height / 2)
         super().__init__(width, height, x, y, resizable=False, closable=False, detailable=False,
                          sprites={"world": [[self.world]]}, cache_ui=True)
@@ -669,6 +687,21 @@ class GameWindow(Window):
                                    for key, definition in self.projectile_definitions.items()}
         self.cooldown_sprite = create_sprite("weapons", "weapon_cooldown", 0, 0)
         self.ammo_sprite = create_sprite("weapons", "weapon_ammo", 0, 0)
+        self.ammo_reload_costumes = [self.recolor_ammo(costume) for costume in self.ammo_sprite.costumes]
+        self.fire_rate_sprite = create_sprite("weapons", "weapon_fire_rate", 0, 0)
+        self.weapon_progress_sprite = create_sprite("weapons", "weapon_progress", 0, 0)
+        progress_definition = next(sprite for sprite in load_set("weapons")["sprites"]
+                                   if sprite["name"] == "weapon_progress")
+        self.weapon_progress_costumes = {costume["name"]: index
+                                        for index, costume in enumerate(progress_definition["costumes"])}
+        expected = {"empty"}
+        for tier, rarity in enumerate(WEAPON_RARITIES[1:], 1):
+            name = "mithical" if rarity == "Mythical" else rarity.lower()
+            count = weapon_rarity_threshold(tier) - weapon_rarity_threshold(tier - 1)
+            expected.update(f"{name}{progress}" for progress in range(1, count))
+        missing = expected - self.weapon_progress_costumes.keys()
+        if missing:
+            raise ValueError(f"weapon_progress: missing costumes: {', '.join(sorted(missing))}")
         self.ability_definitions = load_ability_data()
         self.player_upgrades = (PLAYER_UPGRADES + weapon_upgrades(self.weapon_definitions)
                                 + ability_upgrades(self.ability_definitions))
@@ -1419,14 +1452,14 @@ class GameWindow(Window):
                     break
 
     # ---------- drawing ----------
-    def draw_loop(self, target_surface):
+    def render(self):
         surface = self.world.image
         if surface.get_size() != (self.width, self.height):
             surface = pygame.Surface((self.width, self.height))
         self.draw_world(surface)
         self.world.image = surface
         self.world.x, self.world.y = self.width / 2, self.height / 2
-        super().draw_loop(target_surface)
+        super().render()
 
     def to_screen(self, pos):
         return (pos.x - self.player.pos.x + self.width / 2, pos.y - self.player.pos.y + self.height / 2)
@@ -1484,6 +1517,16 @@ class GameWindow(Window):
             label = self.font.render(f"FPS: {self.measured_fps:.0f}", True, (255, 255, 255))
             surface.blit(label, label.get_rect(topright=(self.width - 15, TOP_INSET + 6)))
 
+    @staticmethod
+    def recolor_ammo(image):
+        """Red copy of an ammo bar costume, used while the weapon reloads."""
+        red = image.copy()
+        pixels = pygame.PixelArray(red)
+        pixels.replace((80, 255, 120), (255, 70, 70))
+        pixels.replace((20, 60, 30), (60, 20, 20))
+        pixels.close()
+        return red
+
     def draw_hud(self, surface):
         player = self.player
         y = TOP_INSET + 6
@@ -1503,10 +1546,7 @@ class GameWindow(Window):
             self.cooldown_sprite.scale_x = self.cooldown_sprite.scale_y = scale
             if index < len(player.weapons):
                 weapon = player.weapons[index]
-                progress = 1 - weapon.cooldown / weapon.cooldown_total
-                self.cooldown_sprite.change_costume(round(max(0, min(1, progress)) * 32))
-            else:
-                self.cooldown_sprite.change_costume(0)
+            self.cooldown_sprite.change_costume(0)
             draw_static_sprite(self.cooldown_sprite, surface)
             if index < len(player.weapons):
                 icon = self.weapon_icons[weapon.definition["icon"]]
@@ -1514,11 +1554,24 @@ class GameWindow(Window):
                 icon.x, icon.y = x, y
                 icon.scale_x = icon.scale_y = scale
                 draw_static_sprite(icon, surface)
-                self.ammo_sprite.x, self.ammo_sprite.y = x, y - 20 * scale
+                progress_costume = weapon.progress_costume()
+                if progress_costume is not None:
+                    self.weapon_progress_sprite.change_costume(self.weapon_progress_costumes[progress_costume])
+                    self.weapon_progress_sprite.x, self.weapon_progress_sprite.y = x, y
+                    self.weapon_progress_sprite.scale_x = self.weapon_progress_sprite.scale_y = scale
+                    draw_static_sprite(self.weapon_progress_sprite, surface)
+                # both bars sit at the bottom of the weapon frame, ammo above fire rate with a 1px gap
+                self.ammo_sprite.x, self.ammo_sprite.y = x, y + 18 * scale
                 self.ammo_sprite.scale_x = self.ammo_sprite.scale_y = scale
-                self.ammo_sprite.change_costume(round(weapon.ammo_progress(player.reload_speed)
-                                                     * (len(self.ammo_sprite.costumes) - 1)))
+                costume = round(weapon.ammo_progress(player.reload_speed) * (len(self.ammo_sprite.costumes) - 1))
+                costumes = self.ammo_sprite.costumes if weapon.reload_elapsed is None else self.ammo_reload_costumes
+                self.ammo_sprite.image = costumes[costume]
                 draw_static_sprite(self.ammo_sprite, surface)
+                fire_rate = max(0, min(1, 1 - weapon.cooldown / weapon.cooldown_total))
+                self.fire_rate_sprite.x, self.fire_rate_sprite.y = x, y + 23 * scale
+                self.fire_rate_sprite.scale_x, self.fire_rate_sprite.scale_y = scale, scale * 2
+                self.fire_rate_sprite.change_costume(round(fire_rate * (len(self.fire_rate_sprite.costumes) - 1)))
+                draw_static_sprite(self.fire_rate_sprite, surface)
         self.draw_ability_hud(surface)
 
     def draw_ability_hud(self, surface):
