@@ -11,7 +11,9 @@ import pygame
 
 import Pyscreen
 from assets.sprite_sets import load_set
+from main_menu import MainMenu
 from Pyscreen import Sprite, Window, Vector, windows, create_sprite
+from save_data import SaveData, bindings_valid, is_exclusive
 from status_effects import (application_settings, apply_status, load_status_effects,
                             parse_status_application, stat_multiplier)
 
@@ -178,7 +180,7 @@ class Player:
         self.move_frames = 0
         self.luck = 0.0
         self.weapons = []
-        self.abilities = []
+        self.abilities = [None] * MAX_ABILITIES
         self.level = 1
         self.xp = 0
         self.sprite = create_sprite("player_effects", "player", 0, 0)
@@ -581,13 +583,20 @@ class AbilityChoice:
         self.color = RARITIES[RARITY_INDEX[self.rarity]][1]
         self.icon = icons[definition["icon"]]
 
-    def apply(self, game):
+    def apply(self, game, slot=None):
         player = game.player
-        if len(player.abilities) >= MAX_ABILITIES:
+        if all(ability is not None for ability in player.abilities):
             raise ValueError("Cannot equip more than three abilities")
-        if any(a.definition["id"] == self.definition["id"] for a in player.abilities):
+        if any(a is not None and a.definition["id"] == self.definition["id"]
+               for a in player.abilities):
             raise ValueError(f"Cannot equip another {self.name}")
-        player.abilities.append(Ability(self.definition))
+        if slot is None:
+            slot = next(i for i, ability in enumerate(player.abilities) if ability is None)
+        if not 0 <= slot < MAX_ABILITIES:
+            raise ValueError(f"Invalid ability slot: {slot}")
+        if player.abilities[slot] is not None:
+            raise ValueError(f"Ability slot {slot + 1} is already occupied")
+        player.abilities[slot] = Ability(self.definition)
 
 OPERATORS = {"add": operator.add, "sub": operator.sub, "mult": operator.mul, "divide": operator.truediv}
 
@@ -744,7 +753,8 @@ def ability_upgrades(ability_definitions):
         ability_id = ability["id"]
 
         def held(game, ability_id=ability_id):
-            return [a for a in game.player.abilities if a.definition["id"] == ability_id]
+            return [a for a in game.player.abilities
+                    if a is not None and a.definition["id"] == ability_id]
 
         upgrades += [_build(spec, lambda game, held=held: [a.definition for a in held(game)],
                             lambda game, held=held: bool(held(game)))
@@ -753,7 +763,7 @@ def ability_upgrades(ability_definitions):
 
 
 class GameWindow(Window):
-    def __init__(self, width=1900, height=1060, x=10, y=10):
+    def __init__(self, width=1900, height=1060, x=10, y=10, save_data=None):
         self.world = Sprite(pygame.Surface((width, height)), width / 2, height / 2)
         super().__init__(width, height, x, y, resizable=False, closable=False, detailable=False,
                          sprites={"world": [[self.world]]}, cache_ui=True)
@@ -833,7 +843,37 @@ class GameWindow(Window):
         self.legacy_fps_shortcut = True
         self.target_fps = FPS
         self.quit_requested = False
+        self.menu_requested = False
+        self.save = save_data or SaveData()
+        self.apply_settings()
         self.reset()
+
+    def apply_settings(self):
+        settings = self.save.settings
+        self.save.load_bindings(self.bindings)
+        fps = settings.get("target_fps")
+        if isinstance(fps, int) and not isinstance(fps, bool) and 30 <= fps <= 360:
+            self.target_fps = fps
+        if isinstance(settings.get("show_fps"), bool):
+            self.show_fps = settings["show_fps"]
+        if isinstance(settings.get("legacy_fps_shortcut"), bool):
+            self.legacy_fps_shortcut = settings["legacy_fps_shortcut"]
+
+    def save_settings(self):
+        self.save.settings = {
+            "bindings": SaveData.bindings_to_names(self.bindings),
+            "target_fps": self.target_fps,
+            "show_fps": self.show_fps,
+            "legacy_fps_shortcut": self.legacy_fps_shortcut,
+        }
+        self.save.save()
+
+    def finish_run(self, died):
+        if self.run_recorded:
+            return
+        self.run_recorded = True
+        if self.frames or self.run_kills:
+            self.save.record_run(self.run_kills, self.player.level, self.frames // FPS, died)
 
     def reset(self):
         self.player = Player()
@@ -848,6 +888,8 @@ class GameWindow(Window):
         self.frames = 0
         self.spawn_timer = 0
         self.kills = 0
+        self.run_kills = {}
+        self.run_recorded = False
         self.state = "pick_weapon"
         self.choices = [WeaponChoice(weapon, self.weapon_icons)
                         for weapon in random.sample(self.weapon_definitions, 3)]
@@ -867,6 +909,7 @@ class GameWindow(Window):
         self.pause_tab_rects = []
         self.stats_tab_rects = []
         self.pause_item_rects = []
+        self.ability_slot_rects = []
         self.pause_selected = None
         self.pause_detail_rect = None
         self.pause_detail_scroll = 0
@@ -881,6 +924,9 @@ class GameWindow(Window):
         self.pause_message = ""
         self.pause_focus = ("tabs", 0)
         self.pause_focus_reveal = False
+        self.pending_ability_choice = None
+        self.ability_choice_slot_rects = []
+        self.ability_slot_selected = 0
 
     # ---------- logic ----------
     def update_loop(self):
@@ -919,6 +965,8 @@ class GameWindow(Window):
         self.update_weapons(aim)
 
         for index, ability in enumerate(player.abilities):
+            if ability is None:
+                continue
             key = bindings[f"ability_{index + 1}"]
             ability.cooldown = max(0, ability.cooldown - 1)
             if keys[key] and ability.cooldown <= 0:
@@ -936,6 +984,7 @@ class GameWindow(Window):
 
         if player.hp <= 0:
             self.state = "dead"
+            self.finish_run(True)
 
     def update_weapons(self, aim):
         player = self.player
@@ -1310,6 +1359,9 @@ class GameWindow(Window):
         else:
             self.emit_blast(enemy.pos, enemy.radius * 2)
         self.kills += 1
+        enemy_id = enemy.definition.get("id") if enemy.definition else None
+        if enemy_id:
+            self.run_kills[enemy_id] = self.run_kills.get(enemy_id, 0) + 1
         base_value = max(1, round((1 + enemy.tier) * self.enemy_buffs.xp_drop * enemy.xp_mult))
         value = round(base_value * stat_multiplier(enemy, "xp_drop"))
         if value:
@@ -1390,6 +1442,7 @@ class GameWindow(Window):
         if player.xp >= player.xp_needed():
             player.xp -= player.xp_needed()
             player.level += 1
+            player.luck += 0.01
             self.start_level_up()
 
     def pick_upgrades(self, pool, rarities):
@@ -1419,12 +1472,12 @@ class GameWindow(Window):
                 highest = max(RARITY_INDEX[weapon["rarity"]] for weapon in candidates)
                 candidates = [weapon for weapon in candidates if RARITY_INDEX[weapon["rarity"]] == highest]
                 self.choices[index] = WeaponChoice(random.choice(candidates), self.weapon_icons)
-        if len(self.player.abilities) < MAX_ABILITIES and random.random() < 0.2:
+        if any(ability is None for ability in self.player.abilities) and random.random() < 0.2:
             slots = [i for i, c in enumerate(self.choices) if not isinstance(c, WeaponChoice)]
             if slots:
                 index = random.choice(slots)
                 rarity = RARITY_INDEX[self.choices[index].rarity]
-                owned = {a.definition["id"] for a in self.player.abilities}
+                owned = {a.definition["id"] for a in self.player.abilities if a is not None}
                 candidates = [d for d in self.ability_definitions
                               if d["id"] not in owned and RARITY_INDEX[d["rarity"]] <= rarity]
                 if candidates:
@@ -1456,7 +1509,26 @@ class GameWindow(Window):
 
     def choose(self, index):
         choice = self.choices[index]
+        if isinstance(choice, LevelUpChoice) and isinstance(choice.player_choice, AbilityChoice):
+            self.pending_ability_choice = choice
+            self.ability_slot_selected = next(
+                (i for i, ability in enumerate(self.player.abilities) if ability is None), 0)
+            self.ability_choice_slot_rects = []
+            self.state = "pick_ability_slot"
+            return
         choice.apply(self)
+        self.state = "play"
+        self.choices = []
+
+    def choose_ability_slot(self, slot):
+        if (self.pending_ability_choice is None or not 0 <= slot < MAX_ABILITIES
+                or self.player.abilities[slot] is not None):
+            return
+        choice = self.pending_ability_choice
+        choice.player_choice.apply(self, slot)
+        choice.enemy_choice.apply(self)
+        self.pending_ability_choice = None
+        self.ability_choice_slot_rects = []
         self.state = "play"
         self.choices = []
 
@@ -1468,6 +1540,7 @@ class GameWindow(Window):
                        and (keys[pygame.K_RETURN] or keys[pygame.K_KP_ENTER]))
         if pressed and not self.fps_shortcut_held and self.state != "paused":
             self.show_fps = not self.show_fps
+            self.save_settings()
         self.fps_shortcut_held = bool(pressed)
 
     def resume(self):
@@ -1475,12 +1548,21 @@ class GameWindow(Window):
         self.pause_previous_state = None
 
     def rebind(self, action, key):
-        other = next((name for name, assigned in self.bindings.items() if assigned == key), None)
-        if other is not None:
-            self.bindings[other] = self.bindings[action]
-        self.bindings[action] = key
-        if action == "fps" or other == "fps":
+        """Returns False when the key is reserved by a movement/fire binding that cannot be swapped."""
+        old_key = self.bindings[action]
+        candidate = dict(self.bindings)
+        candidate[action] = key
+        for other, assigned in self.bindings.items():
+            if other != action and assigned == key and (is_exclusive(action) or is_exclusive(other)):
+                candidate[other] = old_key
+        if not bindings_valid(candidate):
+            return False
+        changed = {name for name in candidate if candidate[name] != self.bindings[name]}
+        self.bindings.update(candidate)
+        if "fps" in changed:
             self.legacy_fps_shortcut = False
+        self.save_settings()
+        return True
 
     def set_pause_tab(self, tab):
         self.pause_tab = tab
@@ -1501,13 +1583,25 @@ class GameWindow(Window):
         self.pause_item_rects = []
         self.pause_selected = None
         self.pause_detail_scroll = 0
+        self.ability_slot_rects = []
 
     def pause_definitions(self):
         if self.stats_tab == "Weapons":
             return [weapon.definition for weapon in self.player.weapons]
         if self.stats_tab == "Abilities":
-            return [ability.definition for ability in self.player.abilities]
+            return [ability.definition if ability is not None else None
+                    for ability in self.player.abilities]
         return self.active_enemies or [self.enemy_definitions[0]]
+
+    def move_ability(self, source, target):
+        if not (0 <= source < MAX_ABILITIES and 0 <= target < MAX_ABILITIES):
+            return
+        if source == target or self.player.abilities[source] is None:
+            return
+        self.player.abilities[source], self.player.abilities[target] = (
+            self.player.abilities[target], self.player.abilities[source])
+        self.pause_selected = target
+        self.pause_focus = ("items", target)
 
     def run_action(self, action):
         if action == "Resume":
@@ -1522,9 +1616,11 @@ class GameWindow(Window):
             self.pause_focus = ("run", 0)
         elif action == "Confirm":
             if self.run_confirmation == "Restart":
+                self.finish_run(False)
                 self.reset()
             elif self.run_confirmation == "Quit":
-                self.quit_requested = True
+                self.finish_run(False)
+                self.menu_requested = True
 
     def navigate_pause(self, key):
         directions = {self.bindings["move_up"]: "up", self.bindings["move_down"]: "down",
@@ -1579,6 +1675,13 @@ class GameWindow(Window):
                     index = min(count - 1, index + 1)
             self.pause_focus = (group, index)
             self.pause_focus_reveal = True
+        elif (group == "items" and self.stats_tab == "Abilities"
+              and self.pause_selected is not None):
+            target = next((i for i in range(MAX_ABILITIES)
+                           if key == self.bindings[f"choice_{i + 1}"]), None)
+            if target is not None:
+                self.move_ability(self.pause_selected, target)
+                self.pause_focus_reveal = True
         elif key == self.bindings["select"]:
             if group == "tabs":
                 self.set_pause_tab(tabs[index])
@@ -1610,9 +1713,11 @@ class GameWindow(Window):
                     elif event.key == pygame.K_UNKNOWN:
                         self.pause_message = "This key cannot be bound. Try another key."
                     else:
-                        self.rebind(self.rebinding_action, event.key)
+                        if self.rebind(self.rebinding_action, event.key):
+                            self.pause_message = "Binding updated."
+                        else:
+                            self.pause_message = "That key is reserved by a movement or fire binding."
                         self.rebinding_action = None
-                        self.pause_message = "Binding updated."
                 elif self.editing_fps:
                     if (event.key == pygame.K_ESCAPE and event.key not in
                             (self.bindings["select"], self.bindings["move_up"], self.bindings["move_down"],
@@ -1625,6 +1730,7 @@ class GameWindow(Window):
                                                     self.bindings["move_left"], self.bindings["move_right"]))):
                         if self.fps_input and 30 <= int(self.fps_input) <= 360:
                             self.target_fps = int(self.fps_input)
+                            self.save_settings()
                             self.editing_fps = False
                             self.pause_message = "Framerate updated."
                         else:
@@ -1656,6 +1762,21 @@ class GameWindow(Window):
                 self.pause_scroll = 0
                 self.pause_message = ""
                 self.pause_focus = ("tabs", ("Stats", "Settings", "Run").index(self.pause_tab))
+            elif self.state == "pick_ability_slot":
+                available = [i for i, ability in enumerate(self.player.abilities) if ability is None]
+                if event.key in (self.bindings["move_left"], self.bindings["move_up"]):
+                    position = available.index(self.ability_slot_selected)
+                    self.ability_slot_selected = available[max(0, position - 1)]
+                elif event.key in (self.bindings["move_right"], self.bindings["move_down"]):
+                    position = available.index(self.ability_slot_selected)
+                    self.ability_slot_selected = available[min(len(available) - 1, position + 1)]
+                elif event.key == self.bindings["select"]:
+                    self.choose_ability_slot(self.ability_slot_selected)
+                else:
+                    for index in available:
+                        if event.key == self.bindings[f"choice_{index + 1}"]:
+                            self.choose_ability_slot(index)
+                            break
             elif self.state in ("pick_weapon", "pick_player"):
                 if event.key in (self.bindings["move_left"], self.bindings["move_up"]):
                     self.choice_selected = max(0, self.choice_selected - 1)
@@ -1669,7 +1790,7 @@ class GameWindow(Window):
                             self.choose(index)
                             break
             elif self.state == "dead" and event.key in (self.bindings["restart"], self.bindings["select"]):
-                self.reset()
+                self.menu_requested = True
         elif self.state == "paused":
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3 and self.rebinding_action is not None:
                 self.rebinding_action = None
@@ -1693,18 +1814,23 @@ class GameWindow(Window):
                         break
                 else:
                     if self.pause_tab == "Stats":
-                        for tab, rect in self.stats_tab_rects:
+                        for source, target, rect in self.ability_slot_rects:
                             if rect.collidepoint(local):
-                                self.set_stats_tab(tab)
-                                self.pause_focus = ("stats_tabs", ("Weapons", "Abilities", "Enemies").index(tab))
+                                self.move_ability(source, target)
                                 break
                         else:
-                            for index, rect in self.pause_item_rects:
+                            for tab, rect in self.stats_tab_rects:
                                 if rect.collidepoint(local):
-                                    self.pause_selected = index
-                                    self.pause_focus = ("items", index)
-                                    self.pause_detail_scroll = 0
+                                    self.set_stats_tab(tab)
+                                    self.pause_focus = ("stats_tabs", ("Weapons", "Abilities", "Enemies").index(tab))
                                     break
+                            else:
+                                for index, rect in self.pause_item_rects:
+                                    if rect.collidepoint(local):
+                                        self.pause_selected = index
+                                        self.pause_focus = ("items", index)
+                                        self.pause_detail_scroll = 0
+                                        break
                     elif self.pause_tab == "Settings":
                         if self.fps_input_rect and self.fps_input_rect.collidepoint(local):
                             self.editing_fps = True
@@ -1724,6 +1850,13 @@ class GameWindow(Window):
                             if rect.collidepoint(local):
                                 self.run_action(action)
                                 break
+        elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+              and self.state == "pick_ability_slot"):
+            local = self.get_position_local(event.pos)
+            for index, rect in self.ability_choice_slot_rects:
+                if rect.collidepoint(local):
+                    self.choose_ability_slot(index)
+                    break
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.state in ("pick_weapon", "pick_player"):
             local = self.get_position_local(event.pos)
             for i, rect in enumerate(self.card_rects):
@@ -1795,6 +1928,8 @@ class GameWindow(Window):
         self.draw_hud(surface)
         if self.state in ("pick_weapon", "pick_player"):
             self.draw_choices(surface)
+        elif self.state == "pick_ability_slot":
+            self.draw_ability_slot_choice(surface)
         elif self.state == "dead":
             self.draw_game_over(surface)
         elif self.state == "paused":
@@ -1869,8 +2004,8 @@ class GameWindow(Window):
             key_name = pygame.key.name(key).title()
             rect = pygame.Rect(left + index * (size + gap), top, size, size)
             surface.fill((20, 22, 28), rect)
-            if index < len(self.player.abilities):
-                ability = self.player.abilities[index]
+            ability = self.player.abilities[index]
+            if ability is not None:
                 color = RARITIES[RARITY_INDEX[ability.definition["rarity"]]][1]
                 ready = ability.cooldown <= 0
                 surface.fill(color if ready else (70, 72, 80), rect.inflate(-8, -8))
@@ -1940,6 +2075,8 @@ class GameWindow(Window):
                     lines.append(f"Group delay: {shot['delay_frames']} frames")
             return lines
         if tab == "Abilities":
+            if definition is None:
+                return ["Empty slot"]
             ability = self.player.abilities[index]
             lines = [f"Cooldown: {ability.cooldown_total / FPS:g} s",
                      f"Ready in: {ability.cooldown / FPS:g} s"]
@@ -2034,7 +2171,10 @@ class GameWindow(Window):
         self.pause_detail_rect = detail
         rows = []
         for definition in definitions:
-            lines = self.wrap(definition["description"], content.width - 110)
+            description = (definition["description"] if definition is not None
+                           else "Choose an ability to fill this slot.")
+            width = content.width - 170 if self.stats_tab == "Abilities" else content.width - 110
+            lines = self.wrap(description, width)
             rows.append((definition, lines, max(64, 38 + 22 * len(lines))))
         self.pause_scroll_max = max(0, sum(height + 8 for _, _, height in rows) - content.height)
         self.pause_scroll = min(self.pause_scroll, self.pause_scroll_max)
@@ -2045,6 +2185,7 @@ class GameWindow(Window):
             self.pause_scroll = max(0, min(self.pause_scroll_max,
                 max(row_bottom - content.height, min(self.pause_scroll, row_top))))
         self.pause_item_rects = []
+        self.ability_slot_rects = []
         previous_clip = surface.get_clip()
         surface.set_clip(content.clip(previous_clip))
         y = content.y - self.pause_scroll
@@ -2055,19 +2196,29 @@ class GameWindow(Window):
             surface.fill((70, 85, 100) if index == self.pause_selected else (50, 54, 65), rect)
             if self.pause_focus == ("items", index):
                 pygame.draw.rect(surface, (255, 255, 255), rect, 2)
-            color = (WEAPON_RARITY_COLORS[WEAPON_RARITY_INDEX[definition["rarity"]]]
-                     if self.stats_tab == "Weapons" else RARITIES[RARITY_INDEX[definition["rarity"]]][1])
-            heading = f'{definition["name"]} - {definition["rarity"]}'
+            if definition is None:
+                color = (200, 200, 210)
+                heading = f"Slot {index + 1}: Empty"
+            else:
+                color = (WEAPON_RARITY_COLORS[WEAPON_RARITY_INDEX[definition["rarity"]]]
+                         if self.stats_tab == "Weapons" else RARITIES[RARITY_INDEX[definition["rarity"]]][1])
+                heading = (f"Slot {index + 1}: {definition['name']} - {definition['rarity']}"
+                           if self.stats_tab == "Abilities"
+                           else f'{definition["name"]} - {definition["rarity"]}')
             visible_rect = rect.clip(content)
             if visible_rect.height:
                 self.pause_item_rects.append((index, visible_rect))
-            surface.set_clip(content.clip(previous_clip).clip(pygame.Rect(rect.x, rect.y, rect.width - 100, rect.height)))
+            text_width = rect.width - (170 if self.stats_tab == "Abilities" else 100)
+            surface.set_clip(content.clip(previous_clip).clip(
+                pygame.Rect(rect.x, rect.y, text_width, rect.height)))
             surface.blit(self.font.render(heading, True, color), (rect.x + 10, rect.y + 8))
             for line_index, line in enumerate(lines):
                 surface.blit(self.font.render(line, True, (200, 200, 210)),
                              (rect.x + 10, rect.y + 32 + line_index * 22))
             surface.set_clip(content.clip(previous_clip))
-            if self.stats_tab == "Enemies":
+            if definition is None:
+                image = None
+            elif self.stats_tab == "Enemies":
                 image = self.enemy_previews[definition["id"]]
             else:
                 icons = self.weapon_icons if self.stats_tab == "Weapons" else self.ability_icons
@@ -2075,7 +2226,16 @@ class GameWindow(Window):
                 image = (sprite.costumes[WEAPON_RARITY_INDEX[definition["rarity"]]]
                          if self.stats_tab == "Weapons" else sprite.image)
                 image = transformed_static_image(image, (48, 48), 0)
-            surface.blit(image, image.get_rect(center=(rect.right - 50, rect.centery)))
+            if image is not None:
+                surface.blit(image, image.get_rect(center=(rect.right - 50, rect.centery)))
+            if self.stats_tab == "Abilities" and definition is not None:
+                for slot in range(MAX_ABILITIES):
+                    button = pygame.Rect(rect.right - 154 + slot * 28, rect.centery - 12, 24, 24)
+                    self.ability_slot_rects.append((index, slot, button.clip(content)))
+                    surface.fill((90, 120, 145) if slot == index else (65, 69, 82), button)
+                    pygame.draw.rect(surface, (160, 165, 180), button, 1)
+                    label = self.font.render(str(slot + 1), True, (255, 255, 255))
+                    surface.blit(label, label.get_rect(center=button.center))
             y += height + 8
         surface.set_clip(previous_clip)
         surface.fill((44, 47, 58), detail)
@@ -2088,10 +2248,26 @@ class GameWindow(Window):
                              (detail.x + 12, detail.y + 12 + index * 22))
         else:
             definition = definitions[self.pause_selected]
+            if definition is None:
+                surface.blit(self.font.render(f"Slot {self.pause_selected + 1} is empty.",
+                                              True, (200, 200, 210)), (detail.x + 12, detail.y + 12))
+                self.pause_detail_scroll_max = 0
+                self.pause_detail_scroll = 0
+                return
             color = (WEAPON_RARITY_COLORS[WEAPON_RARITY_INDEX[definition["rarity"]]]
                      if self.stats_tab == "Weapons" else RARITIES[RARITY_INDEX[definition["rarity"]]][1])
-            surface.blit(self.font.render(definition["name"], True, color), (detail.x + 12, detail.y + 12))
-            stats_rect = pygame.Rect(detail.x + 12, detail.y + 42, detail.width - 24, detail.height - 54)
+            name = (f"Slot {self.pause_selected + 1}: {definition['name']}"
+                    if self.stats_tab == "Abilities" else definition["name"])
+            surface.blit(self.font.render(name, True, color), (detail.x + 12, detail.y + 12))
+            hint_lines = []
+            if self.stats_tab == "Abilities":
+                slot_keys = "/".join(
+                    pygame.key.name(self.bindings[f"choice_{slot + 1}"]).title()
+                    for slot in range(MAX_ABILITIES))
+                hint_lines = self.wrap(f"Click a slot or press {slot_keys} to move/swap.",
+                                       detail.width - 24)
+            stats_rect = pygame.Rect(detail.x + 12, detail.y + 42, detail.width - 24,
+                                     detail.height - 54 - 22 * len(hint_lines))
             lines = []
             for stat in self.pause_item_stats(self.stats_tab, definition, self.pause_selected):
                 lines.extend(self.wrap(stat, stats_rect.width))
@@ -2102,6 +2278,9 @@ class GameWindow(Window):
                 surface.blit(self.font.render(line, True, (200, 200, 210)),
                              (stats_rect.x, stats_rect.y + index * 22 - self.pause_detail_scroll))
             surface.set_clip(previous_clip)
+            for index, line in enumerate(hint_lines):
+                surface.blit(self.font.render(line, True, (200, 200, 210)),
+                             (detail.x + 12, detail.bottom - 12 - 22 * len(hint_lines) + index * 22))
     def draw_pause_settings(self, surface, panel):
         label = self.font.render("Target framerate (30-360):", True, (255, 255, 255))
         surface.blit(label, (panel.x + 20, panel.y + 103))
@@ -2131,8 +2310,9 @@ class GameWindow(Window):
                 pygame.draw.rect(surface, (255, 255, 255), rect, 2)
             if action.startswith("ability_"):
                 slot = int(action[-1]) - 1
-                if slot < len(self.player.abilities):
-                    name += f" ({self.player.abilities[slot].definition['name']})"
+                ability = self.player.abilities[slot]
+                if ability is not None:
+                    name += f" ({ability.definition['name']})"
             key_name = pygame.key.name(self.bindings[action]).title()
             if action == "fps" and self.legacy_fps_shortcut:
                 key_name = "Shift + Tab + Enter"
@@ -2145,7 +2325,7 @@ class GameWindow(Window):
         self.pause_scroll_max = 0
         self.run_button_rects = []
         if self.run_confirmation:
-            title = "Quit the game?" if self.run_confirmation == "Quit" else "Restart the current run?"
+            title = "Quit to the main menu?" if self.run_confirmation == "Quit" else "Restart the current run?"
             surface.blit(self.font.render(title, True, (255, 255, 255)), (panel.x + 20, panel.y + 105))
             buttons = ("Confirm", "Cancel")
         else:
@@ -2228,6 +2408,34 @@ class GameWindow(Window):
                 enemy_label = self.font.render(f"{enemy['name']} - {enemy['rarity']}", True, color)
                 surface.blit(enemy_label, enemy_label.get_rect(midtop=(rect.centerx, rect.bottom - 32)))
 
+    def draw_ability_slot_choice(self, surface):
+        overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 210))
+        surface.blit(overlay, (0, 0))
+        title = self.big_font.render("Choose an ability slot", True, (120, 220, 255))
+        surface.blit(title, title.get_rect(center=(self.width / 2, self.height * 0.28)))
+        self.ability_choice_slot_rects = []
+        width, height, gap = 240, 150, 24
+        left = (self.width - MAX_ABILITIES * width - (MAX_ABILITIES - 1) * gap) / 2
+        top = self.height / 2 - height / 2
+        for index, ability in enumerate(self.player.abilities):
+            rect = pygame.Rect(left + index * (width + gap), top, width, height)
+            self.ability_choice_slot_rects.append((index, rect))
+            surface.fill((45, 70, 58) if ability is None else (40, 42, 52), rect)
+            border = (255, 255, 255) if index == self.ability_slot_selected else (120, 125, 140)
+            pygame.draw.rect(surface, border, rect, 3 if index == self.ability_slot_selected else 1)
+            key = pygame.key.name(self.bindings[f"choice_{index + 1}"]).title()
+            label = "Empty" if ability is None else ability.definition["name"]
+            surface.blit(self.font.render(f"Slot {index + 1} - {label}", True, (255, 255, 255)),
+                         (rect.x + 12, rect.y + 40))
+            surface.blit(self.font.render(key, True, (200, 200, 210)),
+                         (rect.x + 12, rect.y + 82))
+        select_key = pygame.key.name(self.bindings["select"]).title()
+        hint = self.font.render(
+            f"Click a slot or press its key. {select_key} confirms; occupied slots stay unchanged.",
+            True, (200, 200, 210))
+        surface.blit(hint, hint.get_rect(center=(self.width / 2, top + height + 40)))
+
     def wrap(self, text, width):
         lines, current = [], ""
         for word in text.split():
@@ -2248,7 +2456,7 @@ class GameWindow(Window):
         select_key = pygame.key.name(self.bindings["select"]).title()
         for text, dy, font in (("YOU DIED", -20, self.big_font),
                                (f"Level {self.player.level}  Kills {self.kills}   -   "
-                                f"press {restart_key} or {select_key} to restart", 30, self.font)):
+                                f"press {restart_key} or {select_key} for the main menu", 30, self.font)):
             label = font.render(text, True, (255, 255, 255))
             surface.blit(label, label.get_rect(center=(self.width / 2, self.height / 2 + dy)))
 
@@ -2262,26 +2470,45 @@ def advance_screen_updates(accumulator, elapsed_ms):
 
 
 def main():
-    game = GameWindow()
-    windows.append(game)
-    Pyscreen.selected_window = game
+    save_data = SaveData()
+    game = GameWindow(save_data=save_data)
+    menu = MainMenu(game, [(action, label) for action, label, _ in DEFAULT_BINDINGS])
+    windows.append(menu)
+    Pyscreen.selected_window = menu
     clock = pygame.time.Clock()
     running = True
     elapsed_ms = 0
     accumulator = 0
-    while running and game in windows:
+    while running:
         for event in pygame.event.get():
             Pyscreen.event_screen_loop(event)
-            if event.type == pygame.QUIT or game.quit_requested:
+            if event.type == pygame.QUIT or menu.quit_requested or game.quit_requested:
                 running = False
         if not running:
             break
-        game.update_fps_shortcut(pygame.key.get_pressed())
+        if menu in windows and menu.start_requested:
+            windows.remove(menu)
+            menu.start_requested = False
+            game.menu_requested = False
+            game.reset()
+            windows.append(game)
+            Pyscreen.selected_window = game
+        elif game in windows and game.menu_requested:
+            windows.remove(game)
+            game.menu_requested = False
+            game.finish_run(game.state == "dead")
+            menu.show()
+            windows.append(menu)
+            Pyscreen.selected_window = menu
+        if game in windows:
+            game.update_fps_shortcut(pygame.key.get_pressed())
         game.measured_fps = clock.get_fps()
         accumulator = advance_screen_updates(accumulator, elapsed_ms)
         Pyscreen.draw_screen_loop(Pyscreen.screen, Pyscreen.width_ratio, Pyscreen.height_ratio)
         pygame.display.flip()
         elapsed_ms = clock.tick(game.target_fps)
+    game.finish_run(False)
+    game.save_settings()
     pygame.quit()
 
 
